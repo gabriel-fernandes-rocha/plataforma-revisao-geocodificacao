@@ -784,7 +784,7 @@ body.rv-cheia .geo-um { flex-basis: 480px; width: 480px; } body.rv-cheia .geo-sv
       </ol>
       <p><b>Faixas:</b> muito provável (90% ou mais), provável (70% a 90%), incerto (40% a 70%), pouco provável (15% a 40%) e improvável (menos de 15%). <b>Sem informação</b>: o endereço não foi localizado no CNEFE ou o município não tem índice carregado.</p>
       <p><b>Evidências no painel.</b> Cada linha diz se a evidência é a favor (+) ou contra (-) o mesmo setor, ou se indica pouco (~): a probabilidade em cada censo e o setor mais provável de cada lado; se os dois estão no mesmo logradouro do CNEFE; as palavras em comum e em quantos setores do município cada uma aparece (a tabela de tokens: uma palavra presente em ruas de só 2 setores do município é rara e indica a mesma rua e a mesma área; uma presente em 70 setores é comum e indica pouco); os números, a diferença entre eles, o lado da rua e, no município, a proporção de endereços da mesma rua, com essa diferença, que ficam no mesmo setor; CEP; bairro; e a distância em metros entre os dois endereços, comparada ao tamanho do setor do candidato (a distância até a qual fica metade dos endereços do setor, contada do centro dele).</p>
-      <p><b>Sugestão da plataforma.</b> No alto do painel, um quadro resume a decisão: <b>MATCH</b> (70% ou mais de chance de mesmo setor), <b>NON-MATCH</b> (30% ou menos) ou <b>EM DÚVIDA</b>, com a certeza e o campo que mais ajudou. Logo abaixo, <b>Setor único para os dois</b> lista os campos que levam a consulta e o candidato ao mesmo e único setor. A sugestão é apoio, não resposta: quem revisa decide. Para não ser influenciado por ela, clique em <i>esconder</i>; o arquivo salvo registra, em cada registro, se a sugestão estava à vista.</p>
+      <p><b>Sugestão da plataforma.</b> No alto do painel, um quadro resume a decisão: <b>MATCH</b> (70% ou mais de chance de mesmo setor, com o mesmo setor mais provável para os dois), <b>NON-MATCH</b> (30% ou menos) ou <b>EM DÚVIDA</b>, com a certeza e o campo que mais ajudou. Logo abaixo, <b>Setor único para os dois</b> lista os campos que levam a consulta e o candidato ao mesmo e único setor. A sugestão é apoio, não resposta: quem revisa decide. Para não ser influenciado por ela, clique em <i>esconder</i>; o arquivo salvo registra, em cada registro, se a sugestão estava à vista.</p>
       <p><b>Distância e mapas.</b> As coordenadas vêm do CNEFE 2022 (interpoladas pelo número dentro do lado do quarteirão). O mapa dos setores funciona sem internet. O mapa do Google é opcional: ele recebe só as coordenadas aproximadas do centro do mapa e a plataforma desenha os setores por cima, alinhados pela projeção do próprio mapa (o alfinete do Google deve ficar sobre a cruz preta). Nos dois mapas, <b>cada cor é um setor censitário diferente</b>; o setor da consulta (A) e o do candidato (B) aparecem destacados, e é possível escolher os setores de 2022, os de 2010 ou <b>os dois, lado a lado</b>, cada um com a sua precisão. Quando a pasta de índices tem a <b>malha oficial do IBGE</b> do município (arquivo <code>malha_&lt;código&gt;.json.gz</code>, gerado por <code>construir_malha.py</code>), aparecem os limites oficiais dos setores; senão, uma malha aproximada: os lados de quarteirão do CNEFE 2022 coloridos pelo setor (para 2010, o setor de cada trecho vem da mesma rua e da mesma faixa de números, porque o CNEFE 2010 não tem coordenadas).</p>
       <div class="dica">A probabilidade é um apoio, não a decisão. Leia as evidências: por exemplo, mesmo logradouro com números distantes, ou bairro diferente com o mesmo CEP, pedem atenção. A validação com endereços reais está resumida abaixo.</div>
       <h3>Precisão do mapa</h3>
@@ -6462,6 +6462,8 @@ function geoComparar(a, b, opts) {
     res.motivo = t.charAt(0).toUpperCase() + t.slice(1) + ': não há dois endereços para comparar.'; res.semPar = true;
   }
   res.p = par && melhor >= 0 ? melhor : NaN;
+  // chance alta, mas em todos os censos com chance alta o setor mais provável de um endereço não é o do outro: em dúvida
+  const alto = cs.filter(x => geoPct(x.p) >= GEO_VEREDITO.match); res.setorDiverge = alto.length > 0 && alto.every(geoSetorDiferente);
   res.indice = { arquivo: M.arquivo || null, gerado_em: M.gerado || null };
   res.ok = Number.isFinite(res.p);
   // coordenadas e distância (CNEFE 2022; se a rua só existir em 2010, sem coordenada)
@@ -6492,17 +6494,26 @@ function geoLocalDoPar(res, censo) {
   let m = null; for (const y of String(censo || '').split(' e ')) { const c = res.censos[y]; if (!c || !c.la.dist.size || !c.lb.dist.size) continue; const a = c.resumo.consulta.precisao, b = c.resumo.candidato.precisao, v = Math.min(a, b); if (!m || v > m.par) m = { ano: y, a, b, par: v }; }
   return m;
 }
+// o setor mais provável de um endereço é diferente do setor mais provável do outro (empate no topo conta como igual)
+function geoSetorDiferente(r) {
+  if (!r.la.dist.size || !r.lb.dist.size) return false;
+  const topo = d => { const m = Math.max(...d.values()); return [...d].filter(x => x[1] >= m - 1e-6).map(x => x[0]); };
+  const B = topo(r.lb.dist); return !topo(r.la.dist).some(s => B.includes(s));
+}
 const GEO_VEREDITO = { match: 0.7, nonmatch: 0.3 };
 function geoVeredito(M, a, b, res) {
   if (!res.ok) return { tipo: 'SEM INFORMAÇÃO', cls: 'na', certeza: NaN, ordem: 3, motivo: res.motivo || 'Não foi possível localizar os endereços no CNEFE', detalhe: '', campo: null, censo: null };
   const p = geoPct(res.p); const anos = Object.keys(res.censos).filter(x => Number.isFinite(res.censos[x].p)).sort((x, y) => res.censos[y].p - res.censos[x].p || y - x);
-  const v = p >= GEO_VEREDITO.match ? { tipo: 'MATCH', cls: 'm', certeza: p, ordem: 0 } : p <= GEO_VEREDITO.nonmatch ? { tipo: 'NON-MATCH', cls: 'n', certeza: 1 - p, ordem: 1 } : { tipo: 'EM DÚVIDA', cls: 'd', certeza: p, ordem: 2 };
+  // MATCH: conduz o censo em que o setor mais provável é o mesmo para os dois
+  const sustenta = x => geoPct(res.censos[x].p) >= GEO_VEREDITO.match && !geoSetorDiferente(res.censos[x]);
+  if (!res.setorDiverge) { const i = anos.findIndex(sustenta); if (i > 0) anos.unshift(anos.splice(i, 1)[0]); }
+  const v = res.setorDiverge ? { tipo: 'EM DÚVIDA', cls: 'd', certeza: p, ordem: 2, diverge: true } : p >= GEO_VEREDITO.match ? { tipo: 'MATCH', cls: 'm', certeza: anos.length ? geoPct(res.censos[anos[0]].p) : p, ordem: 0 } : p <= GEO_VEREDITO.nonmatch ? { tipo: 'NON-MATCH', cls: 'n', certeza: 1 - p, ordem: 1 } : { tipo: 'EM DÚVIDA', cls: 'd', certeza: p, ordem: 2 };
   const y = anos[0]; const fim = (campo, motivo, detalhe, censos) => { const c = censos && censos.length ? censos.slice().sort() : y ? [y] : []; return { ...v, campo, motivo, detalhe: (d => d.concat(c.length && !d.some(x => x.startsWith('CNEFE ')) ? ['CNEFE ' + c.join(' e ')] : []).join(' | '))([].concat(detalhe || []).filter(Boolean)), censo: c.join(' e ') || null }; };
   const C = M.censos[y], R = res.censos[y]; const la = R.la, lb = R.lb; const ta = geoTopSetores(la.dist, 1)[0], tb = geoTopSetores(lb.dist, 1)[0]; const ra = la.ruas[0], rb = lb.ruas[0];
   const nome = r => C.logrs[C.ruas[r.i].l].display; const mesmaRua = !!(ra && rb && C.ruas[ra.i].l === C.ruas[rb.i].l); const trecho = la.mesmoTrecho || 0; const kT = mesmaRua ? geoTrechosDoNome(C, C.ruas[ra.i].l) : 0;
   // números que não existem no CNEFE: qual foi usado no lugar
   const refs = []; for (const [q, l] of [['da consulta', la], ['do candidato', lb]]) { const d = l.ruas.length && l.ruas[0].sr.det; if (d && d.modo === 'numero_proximo') refs.push('o ' + l.num.n + ' ' + q + ' não está no CNEFE: usado o ' + d.ref.n + ', o mais próximo'); }
-  const unicoDe = campo => { const u = (res.unicos || []).find(x => x.campo === campo); return u ? u.censos.filter(c => c.chance >= 0.9 && res.censos[c.ano].p >= GEO_VEREDITO.match).map(c => c.ano) : []; };
+  const unicoDe = campo => { const u = (res.unicos || []).find(x => x.campo === campo); return u ? u.censos.filter(c => c.chance >= 0.9 && sustenta(c.ano)).map(c => c.ano) : []; };
   // código curto (4 últimos dígitos, como no mapa); completo quando os dois terminam igual
   const longo = ta && tb && ta[0] !== tb[0] && C.setores[ta[0]].slice(-4) === C.setores[tb[0]].slice(-4); const st = s => (longo ? C.setores[s] : C.setores[s].slice(-4));
   // certeza de cada ponto: a mesma precisão mostrada no mapa (chance do modelo já descontada da confiabilidade da localização)
@@ -6511,7 +6522,7 @@ function geoVeredito(M, a, b, res) {
   const comN = la.nivel === 'numero' && lb.nivel === 'numero';
   if (v.ordem === 0) {
     let l = unicoDe('Logradouro'); if (l.length) return fim('Logradouro', 'Logradouro com apenas um setor censitário, o mesmo para consulta e candidato', mesmaRua ? nome(ra) : null, l);
-    if (mesmaRua && la.num.n && la.num.n === lb.num.n && trecho >= 0.9 && !(R.conflito >= 2)) return fim('Logradouro e número', 'Mesmo número na mesma rua', [nome(ra) + ', ' + la.num.n].concat(refs.slice(0, 1).map(t => t.replace(' da consulta', ''))), anos.filter(x => res.censos[x].p >= GEO_VEREDITO.match));
+    if (mesmaRua && la.num.n && la.num.n === lb.num.n && trecho >= 0.9 && !(R.conflito >= 2)) return fim('Logradouro e número', 'Mesmo número na mesma rua', [nome(ra) + ', ' + la.num.n].concat(refs.slice(0, 1).map(t => t.replace(' da consulta', ''))), anos.filter(sustenta));
     l = unicoDe('Logradouro e número'); if (l.length) return fim('Logradouro e número', 'Logradouro e número da consulta e do candidato caem no mesmo setor', refs, l);
     for (const [campo, txt] of [['Logradouro + CEP', 'Logradouro e CEP juntos só ocorrem em um setor censitário'], ['Logradouro + bairro', 'Logradouro e bairro juntos só ocorrem em um setor censitário'], ['CEP', 'CEP com apenas um setor censitário'], ['Bairro', 'Bairro com apenas um setor censitário'], ['Bairro + CEP', 'Bairro e CEP juntos só ocorrem em um setor censitário']]) { l = unicoDe(campo); if (l.length) return fim(campo, txt + ', o mesmo para consulta e candidato', null, l); }
     if (C.setores.length === 1) return fim('Município', 'O município tem um único setor censitário');
@@ -6529,6 +6540,7 @@ function geoVeredito(M, a, b, res) {
     if (dif) return fim('Setor mais provável', 'Os setores mais prováveis são diferentes', [cada].concat(refs));
     return fim('Setor mais provável', 'Muitos setores possíveis para os dois: pouca chance de ser o mesmo', cada);
   }
+  if (res.setorDiverge) return fim('Setor mais provável', (mesmaRua ? 'Mesma rua, mas o' : 'O') + ' setor mais provável da consulta é diferente do setor do candidato', [cada, 'a chance de ' + fmtP0(R.p) + (mesmaRua ? ' vem de ser a mesma rua' : ' vem dos setores em comum') + ', e o setor exato ficou incerto'].concat(refs));
   // em dúvida: o que falta para decidir
   const falta = [['da consulta', la], ['do candidato', lb]].filter(x => x[1].nivel !== 'numero').map(x => x[0]);
   if (mesmaRua && kT > 1 && trecho < 0.8) return fim('Bairro', 'Nome de rua repetido no município: não dá para ter certeza de que é a mesma', ['há ' + kT + ' ruas chamadas ' + nome(ra), 'chance de ser a mesma: ' + fmtP0(trecho)]);
@@ -7195,7 +7207,7 @@ function geoEvidencias(res, M, a, b) {
     blocos.push({ titulo: 'CNEFE ' + ano, linhas: [geoDescreverLocal(C, r.la, 'A', a, C2), geoDescreverLocal(C, r.lb, 'B', b, C2), resultado] });
   }
   const pAnos = anos.filter(x => Number.isFinite(res.censos[x].p)).map(x => fmtP0(res.censos[x].p) + ' em ' + x).join(' e ');
-  blocos.push({ titulo: 'Conclusão', linhas: [res.faixa.nome.charAt(0).toUpperCase() + res.faixa.nome.slice(1) + ' que estejam no mesmo setor: ' + fmtP0(res.p) + ' (' + pAnos + '). Basta coincidir em um dos censos.'] });
+  blocos.push({ titulo: 'Conclusão', linhas: [res.faixa.nome.charAt(0).toUpperCase() + res.faixa.nome.slice(1) + ' que estejam no mesmo setor: ' + fmtP0(res.p) + ' (' + pAnos + '). Basta coincidir em um dos censos.'].concat(res.setorDiverge ? ['Em dúvida: o setor mais provável da consulta é diferente do setor mais provável do candidato.'] : []) });
   res.justLinhas = blocos;
   res.justificativa = blocos.map(bl => bl.titulo + ': ' + bl.linhas.join(' ')).join(' | ');
   res.resumo = res.faixa.nome + ' (' + fmtP0(res.p) + ')';
@@ -8065,15 +8077,15 @@ function geoRvResultado(r) {
   return res;
 }
 function geoRvProb(r) { const x = geoRvResultado(r); return x && x.ok ? x.p : NaN; }
-function geoChip(p, pendente) {
+function geoChip(p, pendente, duvida) {
   if (pendente) return '<span class="geo-chip f-na" title="Carregando o CNEFE do município">...</span>';
   if (!Number.isFinite(p)) return '<span class="geo-chip f-na" title="Sem informação suficiente no CNEFE">-</span>';
-  const f = geoFaixa(p); return `<span class="geo-chip f-${f.cls}" title="Probabilidade de estarem no mesmo setor: ${f.nome}">${Math.round(p * 100)}%</span>`;
+  const f = geoFaixa(p); return `<span class="geo-chip f-${duvida ? 'i' : f.cls}" title="${duvida ? 'Em dúvida: o setor mais provável de cada endereço é diferente' : 'Probabilidade de estarem no mesmo setor: ' + f.nome}">${Math.round(p * 100)}%</span>`;
 }
 
 // conteúdo da coluna "Mesmo setor" da lista: chance, aviso de setor único e distância
 function geoCelula(r) {
-  const g = geoRvResultadoLista(r); const ok = g && g.ok; let s = geoChip(ok ? g.p : NaN, g && g.pendente); if (!ok) return s;
+  const g = geoRvResultadoLista(r); const ok = g && g.ok; let s = geoChip(ok ? g.p : NaN, g && g.pendente, ok && g.setorDiverge); if (!ok) return s;
   if (g.unicos && g.unicos.length) s += `<span class="geo-g-u" title="Setor único, o mesmo para consulta e candidato: ${esc(g.unicos.map(u => u.campo).join(', '))}">1 setor</span>`;
   if (g.dist && g.dist.mensuravel !== false) s += `<span class="geo-g-d" title="Distância entre os endereços">${esc(fmtM(g.dist.m))}</span>`;
   return s;
@@ -8097,7 +8109,7 @@ const GEO_ORDENS = [
 const GEO_FILTROS = [['', 'todos os registros'], ['uni', 'setor único para consulta e candidato'], ['m', 'sugestão MATCH'], ['n', 'sugestão NON-MATCH'], ['d', 'em dúvida'], ['s', 'sem informação no CNEFE'], ['diverge', 'minha classificação diferente da sugestão'], ['perto', 'a até 100 m um do outro'], ['fora', 'com número que não está no CNEFE']];
 function geoNomeOrdem(s) { const o = GEO_ORDENS.find(x => x.col === s.col && x.dir === s.dir && (x.ordem || '') === (s.ordem || '')); return o ? o.nome : s.col; }
 // grupo da sugestão: m (MATCH), n (NON-MATCH), d (em dúvida) ou s (sem informação)
-function geoGrupo(x) { if (!x || !x.ok) return 's'; const p = geoPct(x.p); return p >= GEO_VEREDITO.match ? 'm' : p <= GEO_VEREDITO.nonmatch ? 'n' : 'd'; }
+function geoGrupo(x) { if (!x || !x.ok) return 's'; if (x.setorDiverge) return 'd'; const p = geoPct(x.p); return p >= GEO_VEREDITO.match ? 'm' : p <= GEO_VEREDITO.nonmatch ? 'n' : 'd'; }
 // valor de ordenação de um registro (null = sem informação, vai para o fim)
 function geoRvChave(r, spec) {
   const x = geoRvResultado(r); if (!x || !x.ok) return null;
@@ -8164,7 +8176,7 @@ function geoExtraDestaque(r, rule) {
 }
 // Sugestão da plataforma (MATCH, NON-MATCH ou em dúvida) com o campo que mais ajudou, no meio do topo do painel. Pode ser
 // escondida, para decidir sem vê-la; a auditoria registra se ela estava visível.
-function geoVereditoTitulo(v) { return v.ordem === 3 ? 'SEM INFORMAÇÃO' : v.ordem === 2 ? 'EM DÚVIDA (' + Math.round(v.certeza * 100) + '% de chance de mesmo setor)' : v.tipo + ' (' + Math.round(v.certeza * 100) + '%)'; }
+function geoVereditoTitulo(v) { return v.diverge ? 'EM DÚVIDA' : v.ordem === 3 ? 'SEM INFORMAÇÃO' : v.ordem === 2 ? 'EM DÚVIDA (' + Math.round(v.certeza * 100) + '% de chance de mesmo setor)' : v.tipo + ' (' + Math.round(v.certeza * 100) + '%)'; }
 function geoVereditoHtml(res) {
   const v = res.veredito; if (!v || !res.ok) return '<div class="geo-ver v-vazio"></div>';
   if (GEO_UI.verSugestao === false) return '<div class="geo-ver v-vazio"><button class="btn small" data-geo-acao="sugestao">Mostrar a sugestão da plataforma</button></div>';
@@ -8198,7 +8210,7 @@ function geoPainelPartes(r, cmp) {
   const f = res.faixa || geoFaixa(res.p);
   const pAnos = res.fonte === 'indice' ? Object.keys(res.censos).filter(a => Number.isFinite(res.censos[a].p)).map(a => 'CNEFE ' + a + ': ' + Math.round(res.censos[a].p * 100) + '%').join(' | ')
     : [['2010', res.p10], ['2022', res.p22]].filter(x => Number.isFinite(x[1])).map(x => 'CNEFE ' + x[0] + ': ' + Math.round(x[1] * 100) + '%').join(' | ');
-  let s = `<div class="geo-box"><div class="geo-head">${geoChip(res.p)}<div class="geo-head-p"><b class="geo-tit">${res.ok ? esc(f.nome.charAt(0).toUpperCase() + f.nome.slice(1)) + ' que estejam no mesmo setor censitário' : res.semPar ? 'Não dá para comparar os dois endereços' : 'Sem informação suficiente para localizar o setor'}</b>` +
+  let s = `<div class="geo-box"><div class="geo-head">${geoChip(res.p, false, res.setorDiverge)}<div class="geo-head-p"><b class="geo-tit">${res.setorDiverge ? 'Em dúvida: setores mais prováveis diferentes' : res.ok ? esc(f.nome.charAt(0).toUpperCase() + f.nome.slice(1)) + ' que estejam no mesmo setor censitário' : res.semPar ? 'Não dá para comparar os dois endereços' : 'Sem informação suficiente para localizar o setor'}</b>` +
     `<div class="small muted">${esc(pAnos)}${pAnos ? ' | basta coincidir em um dos censos' : esc(res.motivo || '')}</div></div>` + geoVereditoHtml(res);
   if (res.dist && res.dist.mensuravel === false) s += `<div class="geo-dist"><b>sem número</b><span class="small muted">distância não medida</span></div>`;
   else if (res.dist) s += `<div class="geo-dist" title="${esc(geoComoDistancia(res.dist))}"><b>${esc(fmtM(res.dist.m))}</b><span class="small muted">entre os endereços${res.dist.precisao === 'numero' ? '' : ' (aprox.' + (res.dist.margem > 20 ? ', margem ' + esc(fmtM(res.dist.margem)) : '') + ')'}</span></div>`;
@@ -8480,7 +8492,7 @@ function geoMiniMapa(res, r) {
   geoPedirMalha(res);
   if ((!C || !C.faces.y1) && !geoMalhaPronta(M.codigo)) return vazio(GEO_MALHA.carregando.has(M.codigo) ? 'Carregando o mapa...' : 'Mapa indisponível: o CNEFE 2022 deste município não tem coordenadas.');
   // chance alta de mesmo setor com ponto incerto parece contradição: explica em uma frase
-  const anosM = geoAnosMapa(res); const incerto = res.p >= GEO_VEREDITO.match && anosM.every(y => { const P = geoPosicoesMapa(res, y); return P && P.precisao < 0.75; });
+  const anosM = geoAnosMapa(res); const incerto = !res.setorDiverge && res.p >= GEO_VEREDITO.match && anosM.every(y => { const P = geoPosicoesMapa(res, y); return P && P.precisao < 0.75; });
   const nota = incerto ? '<div class="small muted geo-nota-p">Não dá para ter certeza do ponto exato no mapa, mas os dois endereços levam ao mesmo lugar: por isso a chance de mesmo setor é alta.</div>' : '';
   return geoSeletorCenso(res) + nota + '<div class="geo-mapas">' + anosM.map(ano => geoUmMiniMapa(res, ano)).join('') + '</div>';
 }
@@ -8644,7 +8656,7 @@ function geoRvRegistro(r) {
     motivo_sem_informacao: res.ok ? null : (res.motivo || 'sem informação suficiente'),
   };
   // sugestão mostrada no topo do painel e se estava visível quando o registro foi classificado (null: não classificado nesta versão)
-  const vd = res.veredito; o.sugestao_da_plataforma = vd ? { classificacao: vd.tipo, certeza: arred(vd.certeza), motivo: vd.motivo, detalhe: vd.detalhe || null, campo_decisivo: vd.campo || null, censo: vd.censo || null, localizacao_no_cnefe: vd.local ? { censo: vd.local.ano, consulta: arred(vd.local.a), candidato: arred(vd.local.b), par: arred(vd.local.par) } : null, visivel_ao_classificar: RV.sugVis && RV.sugVis[r] !== undefined ? RV.sugVis[r] : null } : null;
+  const vd = res.veredito; o.sugestao_da_plataforma = vd ? { classificacao: vd.tipo, certeza: arred(vd.certeza), setores_mais_provaveis_diferentes: !!res.setorDiverge, motivo: vd.motivo, detalhe: vd.detalhe || null, campo_decisivo: vd.campo || null, censo: vd.censo || null, localizacao_no_cnefe: vd.local ? { censo: vd.local.ano, consulta: arred(vd.local.a), candidato: arred(vd.local.b), par: arred(vd.local.par) } : null, visivel_ao_classificar: RV.sugVis && RV.sugVis[r] !== undefined ? RV.sugVis[r] : null } : null;
   o.setor_unico_para_os_dois = (res.unicos || []).map(u => ({ campo: u.campo, censos: u.censos.map(c => ({ censo: c.ano, setor: c.setor, chance: arred(c.chance) })) }));
   // regra do pipeline: combinação de campos refeita no índice (quantos setores, se o setor atribuído está entre eles)
   o.regra_pipeline = res.regra || null;
