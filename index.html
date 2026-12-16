@@ -469,6 +469,9 @@ code.nome { font-family: inherit; font-size: inherit; background: none; padding:
 
 .geo-inc { fill: none; stroke-width: 1.6; stroke-dasharray: 5 4; }
 .geo-inc.ia { stroke: #912c20; fill: rgba(145, 44, 32, .06); } .geo-inc.ib { stroke: #1d4f91; fill: rgba(29, 79, 145, .06); }
+.geo-leg-m { font-size: 11.5px; color: var(--muted); line-height: 1.35; max-width: 480px; }
+.geo-leg-m i.fx { width: 16px; height: 8px; border-radius: 4px; opacity: .5; } .geo-leg-m i.fa { background: #912c20; } .geo-leg-m i.fb { background: #1d4f91; }
+.geo-leg-m i.fc { width: 10px; height: 10px; border-radius: 50%; border: 1.5px dashed currentColor; }
 .geo-halo { stroke-width: 9; stroke-linecap: round; opacity: .35; } .geo-halo.ha { stroke: #912c20; } .geo-halo.hb { stroke: #1d4f91; }
 .geo-alt circle { fill: #fff; stroke-width: 2; stroke-dasharray: 3 2; } .geo-alt.ma circle { stroke: #912c20; } .geo-alt.mb circle { stroke: #1d4f91; }
 .geo-alt text { font-size: 8.5px; font-weight: 700; font-family: var(--font); fill: #333; } .geo-alt-p { font-size: 9.5px !important; fill: #222 !important; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
@@ -491,6 +494,7 @@ body.rv-cheia .rv-det-mini { flex-basis: auto; }
 .geo-head-p { max-width: 330px; }
 .geo-ver { flex: 1 1 340px; min-width: 260px; position: relative; border: 1px solid var(--line); border-left-width: 6px; border-radius: 8px; padding: 7px 62px 7px 12px; background: var(--panel2); }
 .geo-ver.v-vazio { border: 0; background: none; padding: 0; text-align: center; }
+.geo-ver-cab { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 1px; }
 .geo-ver-l { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
 .geo-ver-t { font-size: 16px; white-space: nowrap; } .geo-ver-m { font-size: 14px; font-weight: 600; line-height: 1.3; }
 .geo-ver-d { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.35; }
@@ -8069,7 +8073,7 @@ function geoVereditoTitulo(v) { return v.ordem === 3 ? 'SEM INFORMAÇÃO' : v.or
 function geoVereditoHtml(res) {
   const v = res.veredito; if (!v || !res.ok) return '<div class="geo-ver v-vazio"></div>';
   if (GEO_UI.verSugestao === false) return '<div class="geo-ver v-vazio"><button class="btn small" data-geo-acao="sugestao">Mostrar a sugestão da plataforma</button></div>';
-  return `<div class="geo-ver v-${v.cls}" title="Sugestão calculada com o CNEFE: apoio para a sua decisão"><div class="geo-ver-l"><b class="geo-ver-t">${esc(geoVereditoTitulo(v))}</b><span class="geo-ver-m">${esc(v.motivo)}</span></div>${v.detalhe ? `<div class="geo-ver-d">${esc(v.detalhe)}</div>` : ''}<button class="geo-ver-x" data-geo-acao="sugestao" title="Esconder a sugestão, para decidir sem vê-la (a probabilidade e as evidências continuam visíveis)">esconder</button></div>`;
+  return `<div class="geo-ver v-${v.cls}" title="Sugestão calculada com o CNEFE: apoio para a sua decisão"><div class="geo-ver-cab">Sugestão de classificação</div><div class="geo-ver-l"><b class="geo-ver-t">${esc(geoVereditoTitulo(v))}</b><span class="geo-ver-m">${esc(v.motivo)}</span></div>${v.detalhe ? `<div class="geo-ver-d">${esc(v.detalhe)}</div>` : ''}<button class="geo-ver-x" data-geo-acao="sugestao" title="Esconder a sugestão, para decidir sem vê-la (a probabilidade e as evidências continuam visíveis)">esconder</button></div>`;
 }
 // Campos que levam a consulta e o candidato a um único setor, o mesmo para os dois
 function geoUnicosHtml(res) {
@@ -8191,15 +8195,16 @@ function geoDesenharSetores(res, proj, caixa, ano, destaque, op) {
     const realce = [], resto = [];
     // polígono (código da malha) de cada setor destacado; em parte dos municípios o código do CNEFE 2022 é outro
     const deQuem = new Map(), semPoligono = new Set(), equivalentes = new Set(); for (const s of destaque) { const p = geoPoligonoDoSetor(M, mc, ano, s); if (!p) semPoligono.add(s); else { deQuem.set(p.codigo, s); if (p.equivalente) equivalentes.add(s); } }
-    const traco = new Map();
+    const traco = new Map(), porSetor = new Map(); // um desenho por setor: o buraco de um setor encravado fica vazio
     for (const an of mc.aneis) {
       const [x0, y0, x1, y1] = an.caixa; if (x1 < lo0 || x0 > lo1 || y1 < la0 || y0 > la1) continue;
       const codM = mc.setores[an.si]; const setor = deQuem.get(codM) || codM; vistos.add(setor);
       const q = new Float64Array(an.pl.length); let d = ''; for (let i = 0; i < an.pl.length; i += 2) { const [x, y] = proj((an.pl[i + 1] - oy) / 1e5, (an.pl[i] - ox) / 1e5); q[i] = x; q[i + 1] = y; d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }
       d += 'Z';
       const cor = geoCorSetor(setor); const ds = deQuem.has(codM); if (ds) { if (!traco.has(setor)) traco.set(setor, []); traco.get(setor).push(q); }
-      (ds ? realce : resto).push(`<path d="${d}" fill="${cor}" fill-opacity="${ds ? 0.22 : 0.07}" stroke="${cor}" stroke-width="${ds ? 3 : 1.4}" stroke-opacity="${ds ? 1 : 0.85}"/>`);
+      const ja = porSetor.get(codM); if (ja) ja.d += d; else porSetor.set(codM, { d, cor, ds });
     }
+    for (const { d, cor, ds } of porSetor.values()) (ds ? realce : resto).push(`<path d="${d}" fill="${cor}" fill-rule="evenodd" fill-opacity="${ds ? 0.22 : 0.07}" stroke="${cor}" stroke-width="${ds ? 3 : 1.4}" stroke-opacity="${ds ? 1 : 0.85}"/>`);
     svg = resto.join('') + realce.join('');
     // rótulo (4 últimos dígitos) de cada setor destacado, dentro da parte visível dele e longe dos alfinetes
     const W = op.W || 340, Hh = op.Hh || 250;
@@ -8261,9 +8266,16 @@ function geoSetoresDestaque(res, ano) {
   if (a) m.set(a, 'consulta'); if (b) m.set(b, m.has(b) ? 'consulta e candidato' : 'candidato');
   return m;
 }
-function geoLegendaSetores(res, ano, desenho) {
+// o que são as áreas mais escuras do mapa (só o que aparece nele)
+function geoLegendaMarcas(marcas) {
+  const a = marcas.includes('geo-halo ha'), b = marcas.includes('geo-halo hb'), inc = marcas.includes('geo-inc'); const L = [];
+  if (a || b) L.push(`<span>${a ? '<i class="fx fa"></i>' : ''}${b ? '<i class="fx fb"></i>' : ''}Faixa escura: trechos da rua onde ${a && b ? 'a consulta (vermelho) e o candidato (azul) podem' : a ? 'a consulta pode' : 'o candidato pode'} estar, por falta de um número que localize o endereço.${a && b ? ' Fica mais escura onde os dois coincidem.' : ''} Não indica quantidade de endereços.</span>`);
+  if (inc) L.push('<span><i class="fc"></i>Círculo tracejado: até onde a posição do ponto pode variar.</span>');
+  return L.length ? '<div class="geo-leg geo-leg-m">' + L.join('') + '</div>' : '';
+}
+function geoLegendaSetores(res, ano, desenho, marcas) {
   const dest = geoSetoresDestaque(res, ano);
-  return '<div class="geo-leg small">' + Array.from(dest.entries()).map(([s, q]) => `<span><i style="background:${geoCorSetor(s)}"></i><b>${esc(s)}</b> (${esc(q)}${desenho.setores.has(s) ? '' : ', fora da área do mapa'})</span>`).join('') + '</div>';
+  return '<div class="geo-leg small">' + Array.from(dest.entries()).map(([s, q]) => `<span><i style="background:${geoCorSetor(s)}"></i><b>${esc(s)}</b> (${esc(q)}${desenho.setores.has(s) ? '' : ', fora da área do mapa'})</span>`).join('') + '</div>' + geoLegendaMarcas(marcas || '');
 }
 // "Setores do censo: 2022 2010 os dois", com a precisão de cada mapa no próprio botão
 function geoSeletorCenso(res) {
@@ -8298,8 +8310,8 @@ function geoMarcasAB(res, proj, W, Hh, pxm, pos) {
   const A = pos.A, B = pos.B; let s = ''; const direto = x => !!(x && x.como === 'posicao' && x.coord);
   const halo = (x, cl) => {
     const c = direto(x) ? x.coord : null; if (!c || !F || !c.faces || c.precisao === 'numero' || c.precisao === 'numero_proximo' || c.faces.length > 400) return '';
-    let h = ''; for (const f of c.faces) { if (F.y1[f] === null) continue; const [x1, y1] = proj(F.y1[f] / 1e5, F.x1[f] / 1e5), [x2, y2] = proj(F.y2[f] / 1e5, F.x2[f] / 1e5); h += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" class="geo-halo ${cl}"/>`; }
-    return h;
+    let h = ''; for (const f of c.faces) { if (F.y1[f] === null) continue; const [x1, y1] = proj(F.y1[f] / 1e5, F.x1[f] / 1e5), [x2, y2] = proj(F.y2[f] / 1e5, F.x2[f] / 1e5); if (Math.max(x1, x2) < 0 || Math.max(y1, y2) < 0 || Math.min(x1, x2) > W || Math.min(y1, y2) > Hh) continue; h += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`; }
+    return h && `<g class="geo-halo ${cl}">${h}</g>`; // a transparência é do grupo: trechos que se sobrepõem não escurecem
   };
   const circulo = (c, cl) => { if (!c || !c.raio || !pxm) return ''; const [x, y] = proj(c.lat, c.lon); const r = c.raio * pxm; if (r < 6) return ''; return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${Math.min(2000, r).toFixed(1)}" class="geo-inc ${cl}"/>`; };
   const alternativas = (x, rot, cl) => (direto(x) && x.coord.alternativas ? x.coord.alternativas.map(al => { const [px, py] = proj(al.lat, al.lon); if (px < -20 || py < -20 || px > W + 20 || py > Hh + 20) return ''; return `<g class="geo-alt ${cl}"><circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="7"/><text x="${px.toFixed(1)}" y="${(py + 3.5).toFixed(1)}" text-anchor="middle">${rot}?</text><text x="${(px + 10).toFixed(1)}" y="${(py + 4).toFixed(1)}" class="geo-alt-p">${Math.round(al.chance * 100)}%</text></g>`; }).join('') : '');
@@ -8384,9 +8396,10 @@ function geoUmMiniMapa(res, ano) {
   const dLat = (Hh / 2 / e) / ky * 1.2, dLon = (W / 2 / e) / kx * 1.2;
   const des = geoDesenharSetores(res, proj, [q.lat - dLat, q.lon - dLon, q.lat + dLat, q.lon + dLon], ano, new Set(geoSetoresDestaque(res, ano).keys()), { W, Hh, aj: pos.ajuste, evitar: pos.pontos.map(p => proj(p.lat, p.lon)) });
   const reg = q.raio > 3000 ? 2000 : q.raio > 1500 ? 1000 : q.raio > 600 ? 500 : 100; const L = reg * e;
-  const svg = `<svg viewBox="0 0 ${W} ${Hh}" class="geo-svg${pos.precisao < 0.5 ? ' fraco' : ''}" role="img" aria-label="Mini-mapa dos setores"><rect width="${W}" height="${Hh}" class="geo-fundo"/>` + des.svg + geoMarcasAB(res, proj, W, Hh, e, pos) +
+  const marcas = geoMarcasAB(res, proj, W, Hh, e, pos);
+  const svg = `<svg viewBox="0 0 ${W} ${Hh}" class="geo-svg${pos.precisao < 0.5 ? ' fraco' : ''}" role="img" aria-label="Mini-mapa dos setores"><rect width="${W}" height="${Hh}" class="geo-fundo"/>` + des.svg + marcas +
     `<g class="geo-escala"><line x1="10" y1="${Hh - 12}" x2="${(10 + L).toFixed(1)}" y2="${Hh - 12}"/><text x="10" y="${Hh - 17}">${reg >= 1000 ? reg / 1000 + ' km' : reg + ' m'}</text></g></svg>`;
-  return `<div class="geo-um">${geoQualidadeHtml(res, ano)}${svg}${geoLegendaSetores(res, ano, des)}${geoPrecisaoHtml(res, ano, des)}</div>`;
+  return `<div class="geo-um">${geoQualidadeHtml(res, ano)}${svg}${geoLegendaSetores(res, ano, des, marcas)}${geoPrecisaoHtml(res, ano, des)}</div>`;
 }
 // Mapa do Google com os setores desenhados por cima (projeção de Mercator do próprio mapa, centro e zoom fixos).
 // Fica num bloco estável do painel: o iframe só é recriado quando o local muda (redesenhos do painel não recarregam o mapa).
@@ -8405,9 +8418,10 @@ function geoMapaGoogleSpec(res, ano) {
   const des = GEO_UI.malhaGoogle !== false ? geoDesenharSetores(res, proj, [q.lat - dLat, q.lon - dLon, q.lat + dLat, q.lon + dLon], ano, new Set(geoSetoresDestaque(res, ano).keys()), { W, Hh, aj: pos.ajuste, evitar: pos.pontos.map(p => proj(p.lat, p.lon)) }) : { svg: '', tipo: 'nenhum', setores: new Set(geoSetoresDestaque(res, ano).keys()) };
   // cruz no centro: o alfinete vermelho do Google deve ficar sobre ela (confere o alinhamento do desenho com o mapa)
   const cruz = `<g class="geo-cruz"><line x1="${W / 2 - 9}" y1="${Hh / 2}" x2="${W / 2 + 9}" y2="${Hh / 2}"/><line x1="${W / 2}" y1="${Hh / 2 - 9}" x2="${W / 2}" y2="${Hh / 2 + 9}"/></g>`;
+  const marcas = geoMarcasAB(res, proj, W, Hh, 1 / mpp(z), pos);
   return {
     ano, W, Hh, src: `https://maps.google.com/maps?q=${ctrG.lat.toFixed(6)},${ctrG.lon.toFixed(6)}&z=${z}&t=m&output=embed`,
-    topo: geoQualidadeHtml(res, ano), svg: des.svg + geoMarcasAB(res, proj, W, Hh, 1 / mpp(z), pos) + cruz, rodape: geoLegendaSetores(res, ano, des),
+    topo: geoQualidadeHtml(res, ano), svg: des.svg + marcas + cruz, rodape: geoLegendaSetores(res, ano, des, marcas),
   };
 }
 function geoAtualizarGoogle(div, r) {
