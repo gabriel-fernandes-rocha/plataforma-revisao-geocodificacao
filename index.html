@@ -469,6 +469,7 @@ code.nome { font-family: inherit; font-size: inherit; background: none; padding:
 
 .geo-inc { fill: none; stroke-width: 1.6; stroke-dasharray: 5 4; }
 .geo-inc.ia { stroke: #912c20; fill: rgba(145, 44, 32, .06); } .geo-inc.ib { stroke: #1d4f91; fill: rgba(29, 79, 145, .06); }
+.geo-alin td:first-child { white-space: normal; min-width: 190px; } .geo-alin select { max-width: 230px; }
 .geo-leg-m { font-size: 11.5px; color: var(--muted); line-height: 1.35; max-width: 480px; }
 .geo-leg-m i.fx { width: 16px; height: 8px; border-radius: 4px; opacity: .5; } .geo-leg-m i.fa { background: #912c20; } .geo-leg-m i.fb { background: #1d4f91; }
 .geo-leg-m i.fc { width: 10px; height: 10px; border-radius: 50%; border: 1.5px dashed currentColor; }
@@ -5537,7 +5538,7 @@ function geoCepNoCenso(C, v, nivel) {
 }
 // setores (com nº de endereços) de um conjunto de CEPs
 function geoSetoresDosCeps(C, idx) { const m = new Map(); if (idx) for (const i of idx) { const x = C.cepSetor.get(i); if (x) for (const [s, n] of x) geoAdd(m, s, n); } return m; }
-function geoMunicipio(v) { const d = String(v === null || v === undefined ? '' : v).replace(/\D/g, ''); return d.length >= 6 ? d.slice(0, 7) : ''; }
+function geoMunicipio(v) { const d = String(v === null || v === undefined ? '' : v).trim().replace(/^(\d+)[.,]0+$/, '$1').replace(/\D/g, ''); return d.length >= 6 ? d.slice(0, 7) : ''; }
 
 // Número do endereço: {n, sn, sufixo, km, original, extenso}
 function geoNumero(v) {
@@ -6416,12 +6417,21 @@ function geoProbMesmoSetor(la, lb, conflito) {
 // a, b: {municipio, logradouro, numero, bairro, cep, complemento, setor?}. Retorna o resultado completo.
 function geoComparar(a, b, opts) {
   opts = opts || {};
-  const M = geoMunicipioIndice(a.municipio || b.municipio);
+  const outro = geoOutroMunicipio(a.municipio, b.municipio);
+  const informado = String(a.municipio || b.municipio || '').trim();
+  const M = outro || (informado && !geoMunicipio(informado)) ? null : geoMunicipioIndice(informado);
   const res = { ok: false, municipio: M ? M.codigo : geoMunicipio(a.municipio || b.municipio), censos: {}, p: NaN, evid: [], numero: null, dist: null };
   const na = geoNumero(a.numero), nb = geoNumero(b.numero);
   res.numA = na; res.numB = nb;
   if (na.n && nb.n) res.numero = { dif: Math.abs(na.n - nb.n), mesmoLado: na.n % 2 === nb.n % 2 };
-  if (!M) { res.motivo = GEO.municipios.size ? 'Município ' + (res.municipio || '(vazio)') + ' sem índice territorial carregado.' : 'Nenhum índice territorial carregado.'; res.faixa = geoFaixa(NaN); res.evid = [{ sinal: '?', txt: res.motivo }]; res.justificativa = res.motivo; res.resumo = 'sem informação'; res.unicos = []; res.veredito = geoVeredito(null, a, b, res); return res; }
+  if (outro) {
+    const nm = v => { const c = geoMunicipio(v); const m = geoMunicipioIndice(c); return c + ' (' + (m && m.nome ? m.nome + ', ' : '') + (GEO_UF_SIGLA.get(c.slice(0, 2)) || '?') + ')'; };
+    const txt = 'Consulta no município ' + nm(a.municipio) + ' e candidato no município ' + nm(b.municipio) + '. O código do setor começa pelo do município: o setor não pode ser o mesmo, mesmo que rua, número ou bairro tenham o mesmo nome.';
+    res.ok = true; res.p = 0; res.outroMunicipio = true; res.municipio = geoMunicipio(a.municipio); res.municipioCandidato = geoMunicipio(b.municipio); res.faixa = geoFaixa(0); res.unicos = [];
+    res.evid = [{ sinal: '-', txt }]; res.justificativa = txt; res.justLinhas = [{ titulo: 'Município', linhas: [txt] }]; res.resumo = 'municípios diferentes'; res.resumoCampos = [{ campo: 'Município', sinal: '-', intro: txt, linhas: [], texto: txt, por_censo: {} }];
+    res.veredito = { tipo: 'NON-MATCH', cls: 'n', certeza: 1, ordem: 1, campo: 'Município', motivo: 'Consulta e candidato em municípios diferentes', detalhe: 'consulta em ' + nm(a.municipio) + ', candidato em ' + nm(b.municipio), censo: null }; return res;
+  }
+  if (!M) { res.motivo = !informado ? 'Registro sem município: sem ele, não dá para saber em qual cidade procurar.' : !res.municipio ? 'Município não reconhecido ("' + informado + '"). É preciso o código do IBGE (6 ou 7 dígitos), ou o código sem a UF junto com uma coluna de UF.' : 'O CNEFE do município ' + res.municipio + ' não está carregado ou não existe nos dados.'; res.faixa = geoFaixa(NaN); res.evid = [{ sinal: '?', txt: res.motivo }]; res.justificativa = res.motivo; res.resumo = 'sem informação'; res.unicos = []; res.veredito = geoVeredito(null, a, b, res); return res; }
   let melhor = -1;
   for (const ano of ['2010', '2022']) {
     const C = M.censos[ano]; if (!C) continue;
@@ -7178,13 +7188,62 @@ const GEO_CAMPOS = [
   ['municipio', 'Município (código IBGE)'], ['logradouro', 'Logradouro'], ['numero', 'Número'], ['bairro', 'Bairro'],
   ['complemento', 'Complemento'], ['cep', 'CEP'], ['setor', 'Setor censitário'],
 ];
+// ---- Código do município em outras disposições ----
+// Aceita: 7 dígitos (3550308), 6 dígitos (355030), número com ",0" no fim, o código do setor (15 dígitos, os 7 primeiros
+// são o município) e o código sem a UF (50308 ou 5030), quando a base tem uma coluna de UF (35 ou SP).
+const GEO_UFS = { RO: 11, AC: 12, AM: 13, RR: 14, PA: 15, AP: 16, TO: 17, MA: 21, PI: 22, CE: 23, RN: 24, PB: 25, PE: 26, AL: 27, SE: 28, BA: 29, MG: 31, ES: 32, RJ: 33, SP: 35, PR: 41, SC: 42, RS: 43, MS: 50, MT: 51, GO: 52, DF: 53 };
+const GEO_UF_SIGLA = new Map(Object.entries(GEO_UFS).map(([k, v]) => [String(v), k]));
+function geoUf(v) { const s = String(v === null || v === undefined ? '' : v).trim().toUpperCase().replace(/^(\d+)[.,]0+$/, '$1'); return GEO_UFS[s] ? String(GEO_UFS[s]) : GEO_UF_SIGLA.has(s) ? s : ''; }
+function geoCodMunicipio(v, uf, semDv) {
+  const d = String(v === null || v === undefined ? '' : v).trim().replace(/^(\d+)[.,]0+$/, '$1').replace(/\D/g, ''); if (!d) return '';
+  if (d.length >= 6) return GEO_UF_SIGLA.has(d.slice(0, 2)) ? d.slice(0, 7) : '';
+  const u = geoUf(uf); if (!u || (semDv && d.length > 4) || !Number(d)) return '';
+  return u + d.padStart(semDv ? 4 : 5, '0');
+}
+// dígito verificador do IBGE (nove municípios fogem da regra)
+const GEO_DV_FORA = new Set(['2201919', '2201988', '2202251', '2611533', '3117836', '3152131', '4305871', '5203939', '5203962']);
+function geoDvMunicipio(c) { if (c.length !== 7) return false; if (GEO_DV_FORA.has(c)) return true; let s = 0; for (let i = 0; i < 6; i++) { const x = Number(c[i]) * (i % 2 ? 2 : 1); s += x > 9 ? x - 9 : x; } return (10 - s % 10) % 10 === Number(c[6]); }
+// como ler o município de uma coluna: direto ou junto com uma coluna de UF; nota = parte das linhas que dá um código válido
+const geoColUf = c => /(^|_)((cod|co|cd|sg|sig|sigla|id)?_?uf|estado)(_|$)/i.test(c) && !/^(rev_|geo_)/.test(c);
+const geoColCand = c => /(^|_)(rl|cnefe|cand|candidato|candidate|encontrado|ref|match|res|resultado)(_|$)/i.test(c);
+function geoLeituraMunicipio(header, rows, col) {
+  const am = []; const passo = Math.max(1, Math.floor(rows.length / 1500)); let longo = 0;
+  for (let r = 0; r < rows.length; r += passo) { const v = rows[r][col]; if (v === null || v === undefined || String(v).trim() === '') continue; am.push(rows[r]); longo = Math.max(longo, String(v).replace(/^(\d+)[.,]0+$/, '$1').replace(/\D/g, '').length); }
+  const m = { col, uf: -1, semDv: false, nota: 0 }; if (!am.length) return m;
+  m.nota = am.reduce((a, x) => a + (geoCodMunicipio(x[col]) ? 1 : 0), 0) / am.length; if (m.nota >= 0.5) return m;
+  const lado = geoColCand(header[col]); const ufs = header.map((c, i) => i).filter(i => i !== col && geoColUf(header[i])).sort((x, y) => (geoColCand(header[y]) === lado) - (geoColCand(header[x]) === lado));
+  for (const uf of ufs) for (const semDv of longo <= 4 ? [false, true] : [false]) {
+    const ok = am.reduce((a, x) => { const c = geoCodMunicipio(x[col], x[uf], semDv); return a + (c && (semDv || geoDvMunicipio(c)) ? 1 : 0); }, 0) / am.length * (semDv ? 0.8 : 1);
+    if (ok > m.nota + 0.01) Object.assign(m, { uf, semDv, nota: ok });
+  }
+  return m;
+}
+const geoColMunicipio = c => /(^|_)(cod_?)?(mun|municipio|munic|ibge|cod_ibge|municipio_ibge|id_municipio)(_|$)/i.test(c) && !/^(rev_|geo_)/.test(c);
+// de onde sai o município de cada lado: a coluna mapeada, se ela serve; senão, outra coluna de município que sirva
+function geoPlanoMunicipio(header, rows, par, colSetor) {
+  const achar = (i, cand) => {
+    if (i >= 0) { const m = geoLeituraMunicipio(header, rows, i); if (m.nota >= 0.5) return m; }
+    let b = null; header.forEach((c, k) => { if (k === i || !geoColMunicipio(c) || geoColCand(c) !== cand) return; const m = geoLeituraMunicipio(header, rows, k); if (m.nota >= 0.5 && (!b || m.nota > b.nota + 0.01)) b = m; }); return b;
+  };
+  const p = par || [-1, -1]; const a = achar(p[0], false), b = p[1] === p[0] && p[1] >= 0 ? null : achar(p[1], true); return { a, b, setor: colSetor === undefined ? -1 : colSetor };
+}
+function geoMunicipiosDaLinha(row, plano) {
+  const ler = m => (m ? geoCodMunicipio(row[m.col], m.uf >= 0 ? row[m.uf] : '', m.semDv) : ''); let a = ler(plano.a), b = ler(plano.b);
+  if (!b && plano.setor >= 0) { const d = String(row[plano.setor] === null || row[plano.setor] === undefined ? '' : row[plano.setor]).replace(/\D/g, ''); if (d.length === 15) b = geoCodMunicipio(d); }
+  if (!a) a = b; if (!b) b = a; return { a, b };
+}
+function geoPlanoTexto(header, plano) { const t = m => (m ? header[m.col] + (m.uf >= 0 ? ' + ' + header[m.uf] : '') : ''); const a = t(plano.a), b = t(plano.b) || (plano.setor >= 0 ? header[plano.setor] + ' (início do código do setor)' : ''); return { a, b }; }
+// Municípios diferentes: o código do setor começa pelo do município, então o setor não pode ser o mesmo. Exceção: os cinco
+// municípios criados em 2013, que em 2010 ainda faziam parte de outro.
+const GEO_MUN_NOVOS = new Set(['150475', '421265', '422000', '431454', '500627']);
+function geoOutroMunicipio(a, b) { const x = geoMunicipio(a).slice(0, 6), y = geoMunicipio(b).slice(0, 6); return !!(x && y && x !== y && !GEO_MUN_NOVOS.has(x) && !GEO_MUN_NOVOS.has(y)); }
 function geoEnderecosDaLinha(row, alin) {
   const a = {}, b = {};
   for (const [campo] of GEO_CAMPOS) {
     const par = alin[campo]; if (!par) continue;
     const va = par[0] !== undefined && par[0] !== null && par[0] >= 0 ? row[par[0]] : '';
     const vb = par[1] !== undefined && par[1] !== null && par[1] >= 0 ? row[par[1]] : '';
-    a[campo] = va === null || va === undefined ? '' : String(va); b[campo] = vb === null || vb === undefined ? '' : String(vb);
+    const txt = v => (v === null || v === undefined || /^(none|null|nan|<na>)$/i.test(String(v).trim()) ? '' : String(v)); a[campo] = txt(va); b[campo] = txt(vb);
   }
   if (!a.municipio && b.municipio) a.municipio = b.municipio;
   if (!b.municipio && a.municipio) b.municipio = a.municipio;
@@ -7211,7 +7270,10 @@ function geoSugerirAlinhamento(header, rows) {
     if (campo === 'logradouro') for (let k = cols.length - 1; k >= 0; k--) if (/endereco/i.test(cols[k][0]) && cols.some(([c]) => /logradouro/i.test(c))) cols.splice(k, 1);
     const cons = cols.filter(([c]) => !ehCand(c)), cand = cols.filter(([c]) => ehCand(c));
     const pref = l => { if (!l.length) return null; const f = l.map(([c, i]) => [c, i, fill(i) * (/_p$|_limpo|_original/.test(c) ? 0.9 : 1)]); const mx = Math.max(...f.map(x => x[2])); return f.find(x => x[2] >= mx - 1e-9); };
-    const pc = pref(cons), pk = pref(cand);
+    // município: entre as colunas com esse nome, a que de fato traz códigos do IBGE (as que dependem da UF ficam atrás)
+    const prefM = l => { let b = null; for (const [c, i] of l) { const m = geoLeituraMunicipio(header, rows, i); const n = m.nota * fill(i) * (m.uf >= 0 ? 0.95 : 1); if (n > 0 && (!b || n > b[2] + 1e-9)) b = [c, i, n]; } return b || pref(l); };
+    const esc1 = campo === 'municipio' && rows && rows.length ? prefM : pref;
+    const pc = esc1(cons), pk = esc1(cand);
     if (campo === 'setor') {
       // setor do candidato: a coluna marcada como do candidato, ou o setor atribuído se ele for bem mais preenchido
       const todas = pref(cols); const esc = pk && (!todas || fill(pk[1]) >= 0.8 * fill(todas[1])) ? pk : todas;
@@ -7819,14 +7881,23 @@ function geoFonteHtml() {
 }
 // municípios da base aberta na revisão
 function geoRvColMunicipio() { const alin = geoRvAlin(); const par = alin && alin.municipio; if (!par) return null; return [par[0] >= 0 ? par[0] : par[1], par[1] >= 0 ? par[1] : par[0]]; }
-function geoRvCodigoLinha(r) { const c = geoRvColMunicipio(); if (!c) return ''; const row = RV.rows[r]; return geoCodigo7(row[c[0]]) || geoCodigo7(row[c[1]]); }
+// como a base informa o município (coluna direta, código sem UF + coluna de UF, ou início do código do setor)
+let _geoPlano = { rows: null, ch: '', plano: null, linhas: [] };
+function geoRvPlanoMunicipio() {
+  const alin = geoRvAlin() || {}; const ch = JSON.stringify([alin.municipio, alin.setor]);
+  if (_geoPlano.rows !== RV.rows || _geoPlano.ch !== ch) _geoPlano = { rows: RV.rows, ch, plano: geoPlanoMunicipio(RV.header, RV.rows, geoRvColMunicipio() && alin.municipio, alin.setor ? alin.setor[1] : -1), linhas: [] };
+  return _geoPlano;
+}
+function geoRvMunicipios(r) { const g = geoRvPlanoMunicipio(); return g.linhas[r] || (g.linhas[r] = geoMunicipiosDaLinha(RV.rows[r], g.plano)); }
+// município do CNEFE a carregar para o registro ('' quando consulta e candidato estão em municípios diferentes: nada a procurar)
+function geoRvCodigoLinha(r) { if (!geoRvColMunicipio()) return ''; const m = geoRvMunicipios(r); return geoOutroMunicipio(m.a, m.b) ? '' : geoCodigo7(m.a); }
 function geoRvMunicipiosDaBase() {
   const cont = new Map(); if (!geoRvColMunicipio()) return cont;
   for (let r = 0; r < RV.n; r++) { const c = geoRvCodigoLinha(r); if (c) cont.set(c, (cont.get(c) || 0) + 1); }
   return cont;
 }
 // códigos de município da base com 6 dígitos (servem mesmo sem nenhum dado do CNEFE carregado, quando a base não traz o 7º)
-function geoRvCodigos6() { const c = geoRvColMunicipio(); const s = new Set(); if (!c) return []; for (const row of RV.rows) for (const i of c) { const d = String(row[i] === undefined || row[i] === null ? '' : row[i]).replace(/\D/g, ''); if (d.length >= 6) { s.add(d.slice(0, 6)); break; } } return Array.from(s); }
+function geoRvCodigos6() { const c = geoRvColMunicipio(); const s = new Set(); if (!c) return []; for (let r = 0; r < RV.n; r++) { const m = geoRvMunicipios(r); if (m.a && !geoOutroMunicipio(m.a, m.b)) s.add(m.a.slice(0, 6)); } return Array.from(s); }
 // Carrega sozinho os municípios da base, até 400 MB (os outros entram quando aparecem, sem pesar o computador): primeiro o do registro aberto, depois os das linhas à
 // vista, depois os mais frequentes. Cada município aparece na tela assim que fica pronto, sem esperar os outros.
 async function geoRvAutoCarregar() {
@@ -7916,7 +7987,7 @@ function geoFormAlinhamento(box, header, alin, onChange) {
     const par = alin[campo] || [-1, -1];
     const sa = opcoes(h('select', { 'data-campo': campo, 'data-lado': '0' })), sb = opcoes(h('select', { 'data-campo': campo, 'data-lado': '1' }));
     sa.value = String(par[0] === undefined ? -1 : par[0]); sb.value = String(par[1] === undefined ? -1 : par[1]);
-    const ajuda = { municipio: 'Código IBGE (6 ou 7 dígitos). Pode ser uma só coluna para os dois lados.', setor: 'Opcional: setor atribuído ao candidato. A plataforma calcula a chance de a consulta estar nele.', numero: 'Números por extenso (ex.: "cento e dez") viram 110.', cep: 'Com ou sem traço.' }[campo];
+    const ajuda = { municipio: 'Código IBGE (6 ou 7 dígitos), ou sem a UF se a base tiver uma coluna de UF. Pode ser uma só coluna para os dois lados.', setor: 'Opcional: setor atribuído ao candidato. A plataforma calcula a chance de a consulta estar nele.', numero: 'Números por extenso (ex.: "cento e dez") viram 110.', cep: 'Com ou sem traço.' }[campo];
     if (campo === 'setor') sa.disabled = true;
     const muda = () => { alin[campo] = [Number(sa.value), Number(sb.value)]; if (alin[campo][0] < 0 && alin[campo][1] < 0) delete alin[campo]; onChange && onChange(alin); };
     sa.addEventListener('change', muda); sb.addEventListener('change', muda);
@@ -7956,6 +8027,7 @@ function geoRvResultado(r) {
     // município da linha ainda não está na memória: pede o carregamento e mostra "carregando" (o registro é recalculado depois)
     if (geoRvPedirMunicipio(r) || GEO_FONTE.carregando.has(geoRvCodigoLinha(r))) { const pend = { ok: false, p: NaN, pendente: true }; RV.geoCache.set(r, pend); return pend; }
     const { a, b } = geoEnderecosDaLinha(RV.rows[r], geoRvAlin());
+    if (geoRvColMunicipio()) { const m = geoRvMunicipios(r); if (m.a) { a.municipio = m.a; b.municipio = m.b; } }
     const rg = geoRvColunasRegra(); const row = RV.rows[r];
     const regra = rg.regra >= 0 ? row[rg.regra] : undefined, nivelCep = rg.nivel >= 0 ? parseNumberLoose(row[rg.nivel]) : NaN;
     try { res = geoComparar(a, b, { residencial: GEO_UI.residencial, regra, nivelCep: Number.isFinite(nivelCep) && nivelCep > 0 ? nivelCep : undefined }); res.a = a; res.b = b; res.fonte = 'indice'; } catch (e) { console.error(e); res = null; }
@@ -8267,15 +8339,15 @@ function geoSetoresDestaque(res, ano) {
   return m;
 }
 // o que são as áreas mais escuras do mapa (só o que aparece nele)
-function geoLegendaMarcas(marcas) {
+function geoLegendaMarcas(marcas, ano) {
   const a = marcas.includes('geo-halo ha'), b = marcas.includes('geo-halo hb'), inc = marcas.includes('geo-inc'); const L = [];
-  if (a || b) L.push(`<span>${a ? '<i class="fx fa"></i>' : ''}${b ? '<i class="fx fb"></i>' : ''}Faixa escura: trechos da rua onde ${a && b ? 'a consulta (vermelho) e o candidato (azul) podem' : a ? 'a consulta pode' : 'o candidato pode'} estar, por falta de um número que localize o endereço.${a && b ? ' Fica mais escura onde os dois coincidem.' : ''} Não indica quantidade de endereços.</span>`);
+  if (a || b) L.push(`<span>${a ? '<i class="fx fa"></i>' : ''}${b ? '<i class="fx fb"></i>' : ''}Faixa escura: onde ${a && b ? 'a consulta (vermelho) e o candidato (azul) podem' : a ? 'a consulta pode' : 'o candidato pode'} estar, por falta de um número que localize o endereço. São os trechos da rua no setor mais provável${ano === '2010' ? ' do CNEFE 2022' : ''}; a rua pode continuar em outros setores.${a && b ? ' Fica mais escura onde os dois coincidem.' : ''} Não indica quantidade de endereços.</span>`);
   if (inc) L.push('<span><i class="fc"></i>Círculo tracejado: até onde a posição do ponto pode variar.</span>');
   return L.length ? '<div class="geo-leg geo-leg-m">' + L.join('') + '</div>' : '';
 }
 function geoLegendaSetores(res, ano, desenho, marcas) {
   const dest = geoSetoresDestaque(res, ano);
-  return '<div class="geo-leg small">' + Array.from(dest.entries()).map(([s, q]) => `<span><i style="background:${geoCorSetor(s)}"></i><b>${esc(s)}</b> (${esc(q)}${desenho.setores.has(s) ? '' : ', fora da área do mapa'})</span>`).join('') + '</div>' + geoLegendaMarcas(marcas || '');
+  return '<div class="geo-leg small">' + Array.from(dest.entries()).map(([s, q]) => `<span><i style="background:${geoCorSetor(s)}"></i><b>${esc(s)}</b> (${esc(q)}${desenho.setores.has(s) ? '' : ', fora da área do mapa'})</span>`).join('') + '</div>' + geoLegendaMarcas(marcas || '', ano);
 }
 // "Setores do censo: 2022 2010 os dois", com a precisão de cada mapa no próprio botão
 function geoSeletorCenso(res) {
@@ -8379,6 +8451,7 @@ function geoPedirMalha(res) {
 // Mini-mapa (SVG, sem internet): um por censo escolhido
 function geoMiniMapa(res, r) {
   const vazio = t => `<div class="geo-mapa-vazio small muted">${t}</div>`;
+  if (res.outroMunicipio) return vazio('Sem mapa: consulta e candidato estão em municípios diferentes.');
   const M = geoMunicipioIndice(res.municipio); const C = M && M.censos['2022'];
   if (!M) { if (r !== undefined && geoFonteAtiva()) { const c = geoCodigo7(res.municipio); if (c && GEO_FONTE.arquivos.has(c)) { geoGarantirMunicipio(c).then(ok => { if (ok && RV.loaded) rvRenderDetail(); }); return vazio('Carregando o mapa...'); } } return vazio('Mapa indisponível: o CNEFE deste município não está carregado.'); }
   geoPedirMalha(res);
@@ -8450,9 +8523,10 @@ async function geoRvJanela() {
   if (!Object.keys(alin).length) Object.assign(alin, geoSugerirAlinhamento(H, RV.rows));
   const body = `<p class="small muted">Diga quais colunas da base são o endereço consultado e quais são o candidato. A plataforma compara os dois com o CNEFE 2010 e 2022 do município e mostra, no painel do registro, a probabilidade de estarem no mesmo setor censitário, as evidências, a distância e um mini-mapa. Tudo é calculado neste computador.</p>
     <h4>1. Colunas de comparação</h4>
-    <p class="small">A <b>coluna do município</b> (código IBGE com 6 ou 7 dígitos) diz quais municípios do CNEFE carregar. As colunas foram sugeridas pelos nomes e pelo preenchimento; confira.</p>
+    <p class="small">A <b>coluna do município</b> (código IBGE com 6 ou 7 dígitos, ou sem a UF quando há uma coluna de UF) diz quais municípios do CNEFE carregar. As colunas foram sugeridas pelos nomes e pelo preenchimento; confira.</p>
     <div class="row" style="margin-bottom:6px"><button class="btn small" id="geo-j-sug">Sugerir de novo</button></div>
     <div id="geo-j-alin"></div>
+    <p class="small muted" id="geo-j-mun"></p>
     <label class="inline" style="display:flex;margin-top:10px"><input type="checkbox" id="geo-j-reg" checked> Criar (ou atualizar) os destaques de cada par de colunas, com o modo de comparação adequado a cada campo</label>
     <label class="inline" style="display:flex;margin-top:4px"><input type="checkbox" id="geo-j-res"${GEO_UI.residencial ? ' checked' : ''}> A base é de endereços de moradia: sem número, dar mais peso aos trechos com domicílios particulares</label>
     <h4>2. Índices do CNEFE</h4>
@@ -8460,7 +8534,8 @@ async function geoRvJanela() {
     <div class="row" style="margin-top:6px"><button class="btn small" id="geo-j-pasta">${GEO_FONTE.site ? 'Usar uma pasta do computador' : geoFonteAtiva() ? 'Trocar a pasta de índices' : GEO_FONTE.pendente ? 'Usar a pasta de índices' : 'Escolher a pasta de índices'}</button>${ehOffline() ? '<button class="btn small" id="geo-j-baixar">Baixar os dados do CNEFE</button>' : ''}<span class="small muted">Escolhida uma vez, a pasta é lembrada; a plataforma carrega sozinha só os municípios da base.</span></div>`;
   const pr = modal('Mapear colunas (CNEFE)', body, [{ label: 'Cancelar', value: null }, { label: 'Aplicar', value: 'ok', primary: true }]);
   const box = document.querySelector('.modal'); if (box) box.style.maxWidth = '820px';
-  const desenhar = () => geoFormAlinhamento($('#geo-j-alin'), H, alin);
+  const lido = () => { const p = geoPlanoMunicipio(H, RV.rows, alin.municipio, alin.setor ? alin.setor[1] : -1), t = geoPlanoTexto(H, p); $('#geo-j-mun').textContent = t.a || t.b ? 'Município lido de: ' + (t.a || t.b) + ' (consulta) e ' + (t.b || t.a) + ' (candidato).' : 'Nenhuma coluna com o código do município foi reconhecida: sem ele, o CNEFE não pode ser consultado.'; };
+  const desenhar = () => { geoFormAlinhamento($('#geo-j-alin'), H, alin, lido); lido(); };
   desenhar();
   $('#geo-j-sug').addEventListener('click', () => { for (const k of Object.keys(alin)) delete alin[k]; Object.assign(alin, geoSugerirAlinhamento(H, RV.rows)); desenhar(); });
   $('#geo-j-pasta').addEventListener('click', () => (GEO_FONTE.pendente && !geoFonteAtiva() ? geoReconectarPasta() : geoEscolherPasta()));
@@ -8530,7 +8605,7 @@ function geoRvRegistro(r) {
   const arred = (x, k) => (Number.isFinite(x) ? Number(x.toFixed(k === undefined ? 4 : k)) : null);
   const H = RV.header; const alin = geoRvAlin() || {};
   const o = {
-    versao: 3, calculado_em: nowIso(), municipio: res.municipio || null,
+    versao: 3, calculado_em: nowIso(), municipio: res.municipio || null, municipio_candidato: res.b && geoMunicipio(res.b.municipio) || null, municipio_lido_de: geoRvColMunicipio() ? geoPlanoTexto(RV.header, geoRvPlanoMunicipio().plano) : null,
     probabilidade_mesmo_setor: arred(res.p), faixa: res.faixa ? res.faixa.nome : 'sem informação',
     regra: 'mesmo setor em pelo menos um dos censos (CNEFE 2010 ou 2022); vale a maior probabilidade',
     por_censo: {}, setor_atribuido_candidato: null,
