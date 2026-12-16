@@ -6465,7 +6465,7 @@ function geoVeredito(M, a, b, res) {
   if (!res.ok) return { tipo: 'SEM INFORMAÇÃO', cls: 'na', certeza: NaN, ordem: 3, motivo: res.motivo || 'Não foi possível localizar os endereços no CNEFE', detalhe: '', campo: null, censo: null };
   const p = geoPct(res.p); const anos = Object.keys(res.censos).filter(x => Number.isFinite(res.censos[x].p)).sort((x, y) => res.censos[y].p - res.censos[x].p || y - x);
   const v = p >= GEO_VEREDITO.match ? { tipo: 'MATCH', cls: 'm', certeza: p, ordem: 0 } : p <= GEO_VEREDITO.nonmatch ? { tipo: 'NON-MATCH', cls: 'n', certeza: 1 - p, ordem: 1 } : { tipo: 'EM DÚVIDA', cls: 'd', certeza: p, ordem: 2 };
-  const y = anos[0]; const fim = (campo, motivo, detalhe, censos) => { const c = censos && censos.length ? censos.slice().sort() : y ? [y] : []; return { ...v, campo, motivo, detalhe: [].concat(detalhe || []).filter(Boolean).concat(c.length ? ['CNEFE ' + c.join(' e ')] : []).join(' | '), censo: c.join(' e ') || null }; };
+  const y = anos[0]; const fim = (campo, motivo, detalhe, censos) => { const c = censos && censos.length ? censos.slice().sort() : y ? [y] : []; return { ...v, campo, motivo, detalhe: (d => d.concat(c.length && !d.some(x => x.startsWith('CNEFE ')) ? ['CNEFE ' + c.join(' e ')] : []).join(' | '))([].concat(detalhe || []).filter(Boolean)), censo: c.join(' e ') || null }; };
   if (!y) return fim('Setor atribuído', 'Só o setor atribuído ao candidato pôde ser comparado');
   const C = M.censos[y], R = res.censos[y]; const la = R.la, lb = R.lb; const ta = geoTopSetores(la.dist, 1)[0], tb = geoTopSetores(lb.dist, 1)[0]; const ra = la.ruas[0], rb = lb.ruas[0];
   const nome = r => C.logrs[C.ruas[r.i].l].display; const mesmaRua = !!(ra && rb && C.ruas[ra.i].l === C.ruas[rb.i].l); const trecho = la.mesmoTrecho || 0; const kT = mesmaRua ? geoTrechosDoNome(C, C.ruas[ra.i].l) : 0;
@@ -6476,7 +6476,7 @@ function geoVeredito(M, a, b, res) {
   const longo = ta && tb && ta[0] !== tb[0] && C.setores[ta[0]].slice(-4) === C.setores[tb[0]].slice(-4); const st = s => (longo ? C.setores[s] : C.setores[s].slice(-4));
   // certeza de cada ponto: a mesma precisão mostrada no mapa (chance do modelo já descontada da confiabilidade da localização)
   const cert = (l, t) => Math.round(geoPrecisaoSetor(C, l, t[0]) * 100) + '%';
-  const cada = ta && tb ? 'consulta no setor ' + st(ta[0]) + ' (' + cert(la, ta) + '), candidato no ' + st(tb[0]) + ' (' + cert(lb, tb) + ')' : '';
+  const cada = ta && tb ? 'CNEFE ' + y + ': consulta no setor ' + st(ta[0]) + ' (' + cert(la, ta) + '), candidato no ' + st(tb[0]) + ' (' + cert(lb, tb) + ')' : '';
   const comN = la.nivel === 'numero' && lb.nivel === 'numero';
   if (v.ordem === 0) {
     let l = unicoDe('Logradouro'); if (l.length) return fim('Logradouro', 'Logradouro com apenas um setor censitário, o mesmo para consulta e candidato', mesmaRua ? nome(ra) : null, l);
@@ -6486,7 +6486,7 @@ function geoVeredito(M, a, b, res) {
     if (C.setores.length === 1) return fim('Município', 'O município tem um único setor censitário');
     if (R.pSetorCand !== undefined && R.pSetorCand > R.p + 0.02) return fim('Setor atribuído', 'A consulta tem ' + fmtP0(R.pSetorCand) + ' de chance de estar no setor atribuído ao candidato');
     if (mesmaRua && trecho >= 0.7 && ta && tb && R.p > ta[1] * tb[1] + 0.05) return fim('Logradouro', 'Mesma rua, e os dois endereços provavelmente no mesmo trecho dela', [nome(ra)].concat(refs));
-    if (ta && tb && ta[0] === tb[0]) return fim(comN ? 'Logradouro e número' : 'Setor mais provável', comN ? 'Logradouro e número da consulta e do candidato apontam para o mesmo setor' : 'O setor mais provável é o mesmo para os dois', ['setor ' + st(ta[0]) + ': consulta ' + cert(la, ta) + ', candidato ' + cert(lb, tb)].concat(refs));
+    if (ta && tb && ta[0] === tb[0]) return fim(comN ? 'Logradouro e número' : 'Setor mais provável', comN ? 'Logradouro e número da consulta e do candidato apontam para o mesmo setor' : 'O setor mais provável é o mesmo para os dois', ['CNEFE ' + y + ', setor ' + st(ta[0]) + ': consulta ' + cert(la, ta) + ', candidato ' + cert(lb, tb)].concat(refs));
     return fim('Logradouro', 'Os dois endereços têm os mesmos setores possíveis', refs);
   }
   if (!ta || !tb) return fim('Localização', ta ? 'O candidato não foi localizado no CNEFE' : 'A consulta não foi localizada no CNEFE');
