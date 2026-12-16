@@ -709,7 +709,7 @@ body.rv-cheia .geo-um { flex-basis: 480px; width: 480px; } body.rv-cheia .geo-sv
         <li>A grade ganha a coluna <i>Mesmo setor</i> (probabilidade, que pode ser usada para ordenar) e o painel do registro mostra as evidências, a distância, links para o mapa e um mini-mapa dos setores.</li>
         <li>Navegue com as setas ou com a roda do mouse. <span class="keycap">Enter</span> vai para o próximo sem classificação; <span class="keycap">Delete</span> apaga; <span class="keycap">Ctrl</span> + <span class="keycap">Z</span> desfaz.</li>
         <li><b>Painel em tela cheia</b> (botão ao lado de <i>Salvar</i>, ou tecla F): o painel do registro ocupa a janela toda, e o progresso, os botões de classificação e <i>Anterior</i> e <i>Próximo</i> continuam à vista. O mesmo botão, F ou Esc voltam ao tamanho normal.</li>
-        <li><b>Ordenar e filtrar</b> usa as evidências do CNEFE: pela sugestão da plataforma (MATCH, NON-MATCH, em dúvida), pelos registros em que um campo tem setor único para os dois, pela distância entre os endereços ou pela probabilidade. Dá para combinar critérios e mostrar só um grupo, por exemplo só os casos em dúvida ou só aqueles em que a sua classificação difere da sugestão.</li>
+        <li><b>Ordenar e filtrar</b> usa as evidências do CNEFE: pela sugestão da plataforma (MATCH, NON-MATCH, em dúvida), pelos registros em que um campo tem setor único para os dois, pela distância entre os endereços ou pela probabilidade. Dá para combinar critérios e mostrar só um grupo, por exemplo só os casos em dúvida ou só aqueles em que a sua classificação difere da sugestão. Na ordem pela sugestão, cada grupo começa pelos pares mais bem localizados no CNEFE (conta o menos certo dos dois endereços).</li>
         <li><b>Destaques</b> comparam colunas (iguais em verde, parecidas em amarelo, diferentes em vermelho). O <b>Apoio à revisão</b> realça as letras e palavras diferentes, mostra o tipo de diferença e permite dicionários de equivalência (ex.: AV = AVENIDA). Tudo pode ser ligado ou desligado.</li>
         <li><b>Salvar</b> (<span class="keycap">Ctrl</span> + <span class="keycap">S</span>): se faltar algo, a plataforma avisa quantos registros faltam e grava o arquivo com o final <code>__PARCIAL</code>. Ao terminar, o arquivo sai com o final <code>__REVISADO</code>.</li>
       </ol>
@@ -6448,9 +6448,20 @@ function geoComparar(a, b, opts) {
     r.resumo = { consulta: topo(la), candidato: topo(lb), setorAtribuido: r.setorCand !== undefined ? C.setores[r.setorCand] : null };
     res.censos[ano] = r;
     if (Number.isFinite(r.p) && r.p > melhor) melhor = r.p;
-    if (Number.isFinite(r.pSetorCand) && r.pSetorCand > melhor && opts.usarSetorCandidato !== false) melhor = Math.max(melhor, r.pSetorCand);
+    // a chance de a consulta estar no setor atribuído ao candidato (r.pSetorCand) é só evidência: a probabilidade e a
+    // sugestão saem da comparação dos dois endereços
   }
-  res.p = melhor >= 0 ? melhor : NaN;
+  // a comparação exige os dois endereços localizados no mesmo censo. Com um só, a chance de ele estar no setor atribuído ao
+  // outro fica como informação, mas não vira sugestão: não há dois endereços para comparar
+  const cs = Object.values(res.censos); const par = cs.some(x => Number.isFinite(x.p));
+  if (!par) {
+    const temA = cs.some(x => x.la.dist.size), temB = cs.some(x => x.lb.dist.size); const vazio = e => !e.logradouro && !e.bairro && !e.cep;
+    const falta = (q, e) => (vazio(e) ? q + ' veio sem rua, bairro e CEP' : 'o endereço d' + q + ' não foi localizado no CNEFE');
+    const l = []; if (!temA) l.push(falta('a consulta', a)); if (!temB) l.push(falta('o candidato', b));
+    const t = l.length ? l.join(' e ') : 'a consulta e o candidato só foram localizados em censos diferentes';
+    res.motivo = t.charAt(0).toUpperCase() + t.slice(1) + ': não há dois endereços para comparar.'; res.semPar = true;
+  }
+  res.p = par && melhor >= 0 ? melhor : NaN;
   res.indice = { arquivo: M.arquivo || null, gerado_em: M.gerado || null };
   res.ok = Number.isFinite(res.p);
   // coordenadas e distância (CNEFE 2022; se a rua só existir em 2010, sem coordenada)
@@ -6467,6 +6478,7 @@ function geoComparar(a, b, opts) {
   res.faixa = geoFaixa(res.p);
   geoEvidencias(res, M, a, b);
   try { res.veredito = geoVeredito(M, a, b, res); } catch (e) { console.error(e); res.veredito = null; }
+  if (res.veredito) res.veredito.local = geoLocalDoPar(res, res.veredito.censo);
   return res;
 }
 
@@ -6474,13 +6486,18 @@ function geoComparar(a, b, opts) {
 // motivo curto (o campo que mais ajudou) e um detalhe. ordem: MATCH, NON-MATCH, em dúvida, sem informação (para ordenar).
 // arredonda como é mostrado na tela: 69,6% aparece como 70% e vale como 70%
 const geoPct = p => Math.round(p * 100) / 100;
+// quão bem o par foi localizado no CNEFE, no censo da sugestão (se forem os dois, o melhor deles): a precisão de cada
+// endereço, a mesma do mapa, e a menor das duas, que é a que vale para o par
+function geoLocalDoPar(res, censo) {
+  let m = null; for (const y of String(censo || '').split(' e ')) { const c = res.censos[y]; if (!c || !c.la.dist.size || !c.lb.dist.size) continue; const a = c.resumo.consulta.precisao, b = c.resumo.candidato.precisao, v = Math.min(a, b); if (!m || v > m.par) m = { ano: y, a, b, par: v }; }
+  return m;
+}
 const GEO_VEREDITO = { match: 0.7, nonmatch: 0.3 };
 function geoVeredito(M, a, b, res) {
   if (!res.ok) return { tipo: 'SEM INFORMAÇÃO', cls: 'na', certeza: NaN, ordem: 3, motivo: res.motivo || 'Não foi possível localizar os endereços no CNEFE', detalhe: '', campo: null, censo: null };
   const p = geoPct(res.p); const anos = Object.keys(res.censos).filter(x => Number.isFinite(res.censos[x].p)).sort((x, y) => res.censos[y].p - res.censos[x].p || y - x);
   const v = p >= GEO_VEREDITO.match ? { tipo: 'MATCH', cls: 'm', certeza: p, ordem: 0 } : p <= GEO_VEREDITO.nonmatch ? { tipo: 'NON-MATCH', cls: 'n', certeza: 1 - p, ordem: 1 } : { tipo: 'EM DÚVIDA', cls: 'd', certeza: p, ordem: 2 };
   const y = anos[0]; const fim = (campo, motivo, detalhe, censos) => { const c = censos && censos.length ? censos.slice().sort() : y ? [y] : []; return { ...v, campo, motivo, detalhe: (d => d.concat(c.length && !d.some(x => x.startsWith('CNEFE ')) ? ['CNEFE ' + c.join(' e ')] : []).join(' | '))([].concat(detalhe || []).filter(Boolean)), censo: c.join(' e ') || null }; };
-  if (!y) return fim('Setor atribuído', 'Só o setor atribuído ao candidato pôde ser comparado');
   const C = M.censos[y], R = res.censos[y]; const la = R.la, lb = R.lb; const ta = geoTopSetores(la.dist, 1)[0], tb = geoTopSetores(lb.dist, 1)[0]; const ra = la.ruas[0], rb = lb.ruas[0];
   const nome = r => C.logrs[C.ruas[r.i].l].display; const mesmaRua = !!(ra && rb && C.ruas[ra.i].l === C.ruas[rb.i].l); const trecho = la.mesmoTrecho || 0; const kT = mesmaRua ? geoTrechosDoNome(C, C.ruas[ra.i].l) : 0;
   // números que não existem no CNEFE: qual foi usado no lugar
@@ -6498,7 +6515,6 @@ function geoVeredito(M, a, b, res) {
     l = unicoDe('Logradouro e número'); if (l.length) return fim('Logradouro e número', 'Logradouro e número da consulta e do candidato caem no mesmo setor', refs, l);
     for (const [campo, txt] of [['Logradouro + CEP', 'Logradouro e CEP juntos só ocorrem em um setor censitário'], ['Logradouro + bairro', 'Logradouro e bairro juntos só ocorrem em um setor censitário'], ['CEP', 'CEP com apenas um setor censitário'], ['Bairro', 'Bairro com apenas um setor censitário'], ['Bairro + CEP', 'Bairro e CEP juntos só ocorrem em um setor censitário']]) { l = unicoDe(campo); if (l.length) return fim(campo, txt + ', o mesmo para consulta e candidato', null, l); }
     if (C.setores.length === 1) return fim('Município', 'O município tem um único setor censitário');
-    if (R.pSetorCand !== undefined && R.pSetorCand > R.p + 0.02) return fim('Setor atribuído', 'A consulta tem ' + fmtP0(R.pSetorCand) + ' de chance de estar no setor atribuído ao candidato');
     if (mesmaRua && trecho >= 0.7 && ta && tb && R.p > ta[1] * tb[1] + 0.05) return fim('Logradouro', 'Mesma rua, e os dois endereços provavelmente no mesmo trecho dela', [nome(ra)].concat(refs));
     if (ta && tb && ta[0] === tb[0]) return fim(comN ? 'Logradouro e número' : 'Setor mais provável', comN ? 'Logradouro e número da consulta e do candidato apontam para o mesmo setor' : 'O setor mais provável é o mesmo para os dois', ['CNEFE ' + y + ', setor ' + st(ta[0]) + ': consulta ' + cert(la, ta) + ', candidato ' + cert(lb, tb)].concat(refs));
     return fim('Logradouro', 'Os dois endereços têm os mesmos setores possíveis', refs);
@@ -6993,10 +7009,12 @@ function geoResumoCampos(M, a, b, res) {
 function geoEvidencias(res, M, a, b) {
   const ev = []; const add = (sinal, txt, peso) => ev.push({ sinal, txt, peso: peso || 1 });
   const anos = Object.keys(res.censos);
-  if (!b.logradouro && !b.bairro && !b.cep) add('?', b.setor ? 'O candidato não tem rua, bairro nem CEP: a comparação usa só o setor atribuído (' + String(b.setor).replace(/\D/g, '') + ').' : 'O candidato está vazio (sem rua, bairro, CEP ou setor): considere o rótulo 3, sem candidato.');
+  if (!b.logradouro && !b.bairro && !b.cep) add('?', b.setor ? 'O candidato não tem rua, bairro nem CEP: só o setor atribuído pela ferramenta (' + String(b.setor).replace(/\D/g, '') + ').' : 'O candidato está vazio (sem rua, bairro, CEP ou setor): considere o rótulo 3, sem candidato.');
   const evRegra = () => { if (!res.regra) return; const rg = res.regra; const anosR = Object.values(rg.por_censo); const contra = anosR.length > 0 && anosR.every(x => x.setor_atribuido_na_combinacao === false || x.campo_nao_encontrado); add(rg.combinacao_unica_com_setor_atribuido ? '+' : contra ? '-' : '~', geoRegraTexto(rg), 2); };
   if (!res.ok) {
     evRegra();
+    const sa = anos.map(y => [y, res.censos[y]]).filter(x => x[1].setorCand !== undefined && x[1].la.dist.size).map(([y, x]) => [y, geoPrecisaoSetor(M.censos[y], x.la, x.setorCand), M.censos[y].setores[x.setorCand]]).sort((x, y) => y[1] - x[1])[0];
+    if (sa) add('?', 'Só para referência: pelo CNEFE ' + sa[0] + ', a consulta tem ' + Math.round(sa[1] * 100) + '% de chance de estar no setor atribuído ao candidato (' + sa[2] + '). Isso não compara os dois endereços, por isso não há sugestão.');
     add('?', res.motivo || 'Sem informação suficiente para localizar os endereços no CNEFE.');
     res.evid = ev; res.justLinhas = [{ titulo: 'Conclusão', linhas: [res.motivo || 'Sem informação suficiente.'] }]; res.justificativa = ev.map(e => e.txt).join(' '); res.resumo = 'sem informação'; return;
   }
@@ -8086,8 +8104,12 @@ function geoRvChave(r, spec) {
   if (spec.col === '__geo') return x.p;
   if (spec.col === '__uni') return (x.unicos || []).filter(u => u.censos.some(c => c.chance >= 0.5)).length;
   if (spec.col === '__dist') return x.dist && x.dist.mensuravel !== false ? x.dist.m : null;
-  // sugestão: pelo grupo e, dentro dele, do mais certo para o menos certo (em dúvida: do mais incerto para o menos)
-  const g = geoGrupo(x); const pos = (spec.ordem || 'm,n,d').split(',').indexOf(g); return pos * 10 + (g === 'm' ? 1 - x.p : g === 'n' ? x.p : Math.abs(x.p - 0.5));
+  // sugestão: pelo grupo e, dentro dele, dos pares mais bem localizados no CNEFE para os menos (vale o menos certo dos dois
+  // endereços, em % inteiros, como na tela); empate: pela certeza da sugestão. Municípios diferentes: não dependem da
+  // localização e vêm primeiro no grupo. Com outro critério depois (so = true), só o grupo conta e o outro critério ordena.
+  const g = geoGrupo(x); const pos = (spec.ordem || 'm,n,d').split(',').indexOf(g); if (spec.so) return pos;
+  const loc = x.outroMunicipio ? 1 : x.veredito && x.veredito.local ? geoPct(x.veredito.local.par) : 0;
+  return pos * 10 + (1 - loc) + 0.009 * (g === 'm' ? 1 - x.p : g === 'n' ? x.p : Math.abs(x.p - 0.5));
 }
 function geoRvPassa(r, f) {
   const x = geoRvResultado(r); const g = geoGrupo(x); if (f === 'm' || f === 'n' || f === 'd' || f === 's') return g === f; if (g === 's') return false;
@@ -8111,6 +8133,7 @@ function geoControlesOrdem() {
   const sf = h('select', { class: 'geo-fil-sel' }, GEO_FILTROS.map(([v, l]) => h('option', { value: v }, l))); sf.value = RV.filtro ? RV.filtro.f : ''; sf.addEventListener('change', () => geoRvFiltrar(sf.value));
   return h('div', { class: 'geo-ord' }, h('div', { class: 'row' }, h('span', { class: 'small' }, 'Ordenar por'), so),
     h('div', { class: 'row', style: 'margin-top:6px' }, h('button', { class: 'btn small primary', onclick: () => { RV.irInicio = true; rvSetSort([esc1()]); } }, 'Ordenar só por este'), h('button', { class: 'btn small', title: 'Mantém a ordenação atual e usa esta como próximo critério (desempate)', onclick: () => { const e = esc1(); RV.irInicio = true; rvSetSort(RV.layout.sort.filter(x => x.col !== e.col).concat([e])); } }, '+ critério')),
+    h('p', { class: 'small muted', style: 'margin:6px 0 0' }, 'Na ordem por sugestão, cada grupo começa pelos pares mais bem localizados no CNEFE (conta o menos certo dos dois endereços).'),
     h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'small' }, 'Mostrar só'), sf));
 }
 
@@ -8145,7 +8168,7 @@ function geoVereditoTitulo(v) { return v.ordem === 3 ? 'SEM INFORMAÇÃO' : v.or
 function geoVereditoHtml(res) {
   const v = res.veredito; if (!v || !res.ok) return '<div class="geo-ver v-vazio"></div>';
   if (GEO_UI.verSugestao === false) return '<div class="geo-ver v-vazio"><button class="btn small" data-geo-acao="sugestao">Mostrar a sugestão da plataforma</button></div>';
-  return `<div class="geo-ver v-${v.cls}" title="Sugestão calculada com o CNEFE: apoio para a sua decisão"><div class="geo-ver-cab">Sugestão de classificação</div><div class="geo-ver-l"><b class="geo-ver-t">${esc(geoVereditoTitulo(v))}</b><span class="geo-ver-m">${esc(v.motivo)}</span></div>${v.detalhe ? `<div class="geo-ver-d">${esc(v.detalhe)}</div>` : ''}<button class="geo-ver-x" data-geo-acao="sugestao" title="Esconder a sugestão, para decidir sem vê-la (a probabilidade e as evidências continuam visíveis)">esconder</button></div>`;
+  return `<div class="geo-ver v-${v.cls}" title="Sugestão calculada com o CNEFE: apoio para a sua decisão"><div class="geo-ver-cab">Sugestão de classificação</div><div class="geo-ver-l"><b class="geo-ver-t">${esc(geoVereditoTitulo(v))}</b><span class="geo-ver-m">${esc(v.motivo)}</span></div>${v.detalhe ? `<div class="geo-ver-d">${esc(v.detalhe)}</div>` : ''}${v.local && !/consulta (\d+%|no setor)/.test(v.detalhe) ? `<div class="geo-ver-d" title="Chance de cada endereço estar mesmo no setor encontrado (a mesma do mapa). A ordenação pela sugestão usa a menor das duas.">Localização no CNEFE ${esc(v.local.ano)}: consulta ${Math.round(v.local.a * 100)}%, candidato ${Math.round(v.local.b * 100)}%</div>` : ''}<button class="geo-ver-x" data-geo-acao="sugestao" title="Esconder a sugestão, para decidir sem vê-la (a probabilidade e as evidências continuam visíveis)">esconder</button></div>`;
 }
 // Campos que levam a consulta e o candidato a um único setor, o mesmo para os dois
 function geoUnicosHtml(res) {
@@ -8175,7 +8198,7 @@ function geoPainelPartes(r, cmp) {
   const f = res.faixa || geoFaixa(res.p);
   const pAnos = res.fonte === 'indice' ? Object.keys(res.censos).filter(a => Number.isFinite(res.censos[a].p)).map(a => 'CNEFE ' + a + ': ' + Math.round(res.censos[a].p * 100) + '%').join(' | ')
     : [['2010', res.p10], ['2022', res.p22]].filter(x => Number.isFinite(x[1])).map(x => 'CNEFE ' + x[0] + ': ' + Math.round(x[1] * 100) + '%').join(' | ');
-  let s = `<div class="geo-box"><div class="geo-head">${geoChip(res.p)}<div class="geo-head-p"><b class="geo-tit">${res.ok ? esc(f.nome.charAt(0).toUpperCase() + f.nome.slice(1)) + ' que estejam no mesmo setor censitário' : 'Sem informação suficiente para localizar o setor'}</b>` +
+  let s = `<div class="geo-box"><div class="geo-head">${geoChip(res.p)}<div class="geo-head-p"><b class="geo-tit">${res.ok ? esc(f.nome.charAt(0).toUpperCase() + f.nome.slice(1)) + ' que estejam no mesmo setor censitário' : res.semPar ? 'Não dá para comparar os dois endereços' : 'Sem informação suficiente para localizar o setor'}</b>` +
     `<div class="small muted">${esc(pAnos)}${pAnos ? ' | basta coincidir em um dos censos' : esc(res.motivo || '')}</div></div>` + geoVereditoHtml(res);
   if (res.dist && res.dist.mensuravel === false) s += `<div class="geo-dist"><b>sem número</b><span class="small muted">distância não medida</span></div>`;
   else if (res.dist) s += `<div class="geo-dist" title="${esc(geoComoDistancia(res.dist))}"><b>${esc(fmtM(res.dist.m))}</b><span class="small muted">entre os endereços${res.dist.precisao === 'numero' ? '' : ' (aprox.' + (res.dist.margem > 20 ? ', margem ' + esc(fmtM(res.dist.margem)) : '') + ')'}</span></div>`;
@@ -8621,7 +8644,7 @@ function geoRvRegistro(r) {
     motivo_sem_informacao: res.ok ? null : (res.motivo || 'sem informação suficiente'),
   };
   // sugestão mostrada no topo do painel e se estava visível quando o registro foi classificado (null: não classificado nesta versão)
-  const vd = res.veredito; o.sugestao_da_plataforma = vd ? { classificacao: vd.tipo, certeza: arred(vd.certeza), motivo: vd.motivo, detalhe: vd.detalhe || null, campo_decisivo: vd.campo || null, censo: vd.censo || null, visivel_ao_classificar: RV.sugVis && RV.sugVis[r] !== undefined ? RV.sugVis[r] : null } : null;
+  const vd = res.veredito; o.sugestao_da_plataforma = vd ? { classificacao: vd.tipo, certeza: arred(vd.certeza), motivo: vd.motivo, detalhe: vd.detalhe || null, campo_decisivo: vd.campo || null, censo: vd.censo || null, localizacao_no_cnefe: vd.local ? { censo: vd.local.ano, consulta: arred(vd.local.a), candidato: arred(vd.local.b), par: arred(vd.local.par) } : null, visivel_ao_classificar: RV.sugVis && RV.sugVis[r] !== undefined ? RV.sugVis[r] : null } : null;
   o.setor_unico_para_os_dois = (res.unicos || []).map(u => ({ campo: u.campo, censos: u.censos.map(c => ({ censo: c.ano, setor: c.setor, chance: arred(c.chance) })) }));
   // regra do pipeline: combinação de campos refeita no índice (quantos setores, se o setor atribuído está entre eles)
   o.regra_pipeline = res.regra || null;
@@ -8804,8 +8827,9 @@ async function offBaixarPara(dir, L, cods, primeiro) {
       }
     };
     await Promise.all(Array.from({ length: 6 }, operario)); for (const u of [...sujas]) await gravarLista(u);
-    // se a pasta escolhida não é a da plataforma, leva uma cópia dela junto
-    let copia = false; if (!naPasta) { try { await offGravar(dir, nomeArquivoOffline(), [await offBuscar(offSite() + 'index.html')]); copia = true; } catch (e) { console.warn(e); } }
+    // se a pasta escolhida não é a da plataforma, leva uma cópia dela junto. Aberta do computador, a versão em uso pode não
+    // ser a do site: nesse caso não copia a do site por cima, e a mensagem pede para levar o próprio arquivo
+    let copia = false; if (!naPasta && !ehOffline()) { try { await offGravar(dir, nomeArquivoOffline(), [await offBuscar(offSite() + 'index.html')]); copia = true; } catch (e) { console.warn(e); } }
     mostrar(true); barra.remove(); window.removeEventListener('beforeunload', aviso); OFF.baixando = null;
     if (fatal) { modal('O download parou', '<p>' + (fatal.name === 'QuotaExceededError' ? 'Não há espaço suficiente no disco.' : 'O navegador não permitiu gravar na pasta: ' + esc(fatal.message || fatal)) + '</p><p>O que já foi baixado continua na pasta. Baixe de novo para continuar de onde parou.</p>'); return false; }
     LS.set('rv_off_internet', false);
@@ -10212,7 +10236,7 @@ function rvRecompute() {
     const sigR = JSON.stringify(RV.layout.rules) + '|' + JSON.stringify(APOIO.cfg) + '|' + JSON.stringify(RV.layout.geoAlin || {}) + '|' + GEO.municipios.size + '|' + GEO_UI.residencial;
     if (!RV.sortCache || RV.sortCache.sig !== sigR) RV.sortCache = { sig: sigR, m: new Map() };
     const chave = s => { if (s.col === '__cls') return rvSortKey(s.col, s); const k = JSON.stringify(s); let v = RV.sortCache.m.get(k); if (!v) { v = rvSortKey(s.col, s); RV.sortCache.m.set(k, v); } return v; };
-    const ks = sort.map(s => ({ k: chave(s), d: s.dir === 'desc' ? -1 : 1 }));
+    const ks = sort.map((s, i) => ({ k: chave(s.col === '__sug' && i < sort.length - 1 ? { ...s, so: true } : s), d: s.dir === 'desc' ? -1 : 1 }));
     base.sort((a, b) => {
       for (const { k, d } of ks) {
         const x = k[a], y = k[b];
@@ -14190,7 +14214,7 @@ const I18N_EN = {
   "Você está usando a versão offline (arquivo aberto do computador). Para levá-la a outro computador, copie este arquivo HTML e a pasta \"indices\", que fica ao lado dele.": "You are using the offline version (file opened from the computer). To take it to another computer, copy this HTML file and the \"indices\" folder next to it.",
   "<b>Preciso de internet?</b> Não. Baixe a versão offline, guarde o arquivo numa pasta só dele e abra: a plataforma avisa que faltam os dados do CNEFE e baixa tudo com um botão (o Brasil inteiro, alguns estados ou só os municípios da base). O navegador pede a pasta uma vez: escolha aquela onde a plataforma está. Depois disso, ela funciona sem conexão, e para levar a outro computador basta copiar a pasta inteira. A versão on-line também processa tudo no seu navegador.": "<b>Do I need internet?</b> No. Download the offline version, keep the file in a folder of its own and open it: the platform warns that the CNEFE data are missing and downloads everything with one button (all of Brazil, some states or only the municipalities in the dataset). The browser asks for the folder once: choose the one where the platform is. After that it works without a connection, and to take it to another computer just copy the whole folder. The online version also processes everything in your browser.",
   "<b>Painel em tela cheia</b> (botão ao lado de <i>Salvar</i>, ou tecla F): o painel do registro ocupa a janela toda, e o progresso, os botões de classificação e <i>Anterior</i> e <i>Próximo</i> continuam à vista. O mesmo botão, F ou Esc voltam ao tamanho normal.": "<b>Full-window panel</b> (button next to <i>Save</i>, or the F key): the record panel fills the whole window, and the progress, the labelling buttons and <i>Previous</i> and <i>Next</i> stay in view. The same button, F or Esc go back to normal size.",
-  "<b>Ordenar e filtrar</b> usa as evidências do CNEFE: pela sugestão da plataforma (MATCH, NON-MATCH, em dúvida), pelos registros em que um campo tem setor único para os dois, pela distância entre os endereços ou pela probabilidade. Dá para combinar critérios e mostrar só um grupo, por exemplo só os casos em dúvida ou só aqueles em que a sua classificação difere da sugestão.": "<b>Sort and filter</b> uses the CNEFE evidence: by the platform suggestion (MATCH, NON-MATCH, in doubt), by the records in which a field has a single tract for both, by the distance between the addresses or by the probability. Criteria can be combined, and you can show only one group, for example only the doubtful cases or only those in which your label differs from the suggestion.",
+  "<b>Ordenar e filtrar</b> usa as evidências do CNEFE: pela sugestão da plataforma (MATCH, NON-MATCH, em dúvida), pelos registros em que um campo tem setor único para os dois, pela distância entre os endereços ou pela probabilidade. Dá para combinar critérios e mostrar só um grupo, por exemplo só os casos em dúvida ou só aqueles em que a sua classificação difere da sugestão. Na ordem pela sugestão, cada grupo começa pelos pares mais bem localizados no CNEFE (conta o menos certo dos dois endereços).": "<b>Sort and filter</b> uses the CNEFE evidence: by the platform suggestion (MATCH, NON-MATCH, in doubt), by the records in which a field has a single tract for both, by the distance between the addresses or by the probability. Criteria can be combined, and you can show only one group, for example only the doubtful cases or only those in which your label differs from the suggestion. When sorting by the suggestion, each group starts with the pairs best located in CNEFE (the less certain of the two addresses counts).",
   "Um arquivo HTML que funciona sem internet em qualquer navegador moderno (Chrome, Edge, Firefox, Safari). Guarde-o numa pasta só dele: ao abrir, ele oferece baixar os dados do CNEFE para essa mesma pasta, uma única vez. Recomendado para dados sigilosos.": "An HTML file that works offline in any modern browser (Chrome, Edge, Firefox, Safari). Keep it in a folder of its own: when opened, it offers to download the CNEFE data to that same folder, only once. Recommended for confidential data.",
 };
 
@@ -15699,7 +15723,7 @@ const I18N_ES = {
   "Você está usando a versão offline (arquivo aberto do computador). Para levá-la a outro computador, copie este arquivo HTML e a pasta \"indices\", que fica ao lado dele.": "Está usando la versión sin conexión (archivo abierto desde la computadora). Para llevarla a otra computadora, copie este archivo HTML y la carpeta \"indices\" que está a su lado.",
   "<b>Preciso de internet?</b> Não. Baixe a versão offline, guarde o arquivo numa pasta só dele e abra: a plataforma avisa que faltam os dados do CNEFE e baixa tudo com um botão (o Brasil inteiro, alguns estados ou só os municípios da base). O navegador pede a pasta uma vez: escolha aquela onde a plataforma está. Depois disso, ela funciona sem conexão, e para levar a outro computador basta copiar a pasta inteira. A versão on-line também processa tudo no seu navegador.": "<b>¿Necesito internet?</b> No. Descargue la versión sin conexión, guarde el archivo en una carpeta propia y ábralo: la plataforma avisa que faltan los datos del CNEFE y descarga todo con un botón (todo Brasil, algunos estados o solo los municipios de la base). El navegador pide la carpeta una vez: elija aquella donde está la plataforma. Después funciona sin conexión, y para llevarla a otra computadora basta copiar la carpeta completa. La versión en línea también procesa todo en su navegador.",
   "<b>Painel em tela cheia</b> (botão ao lado de <i>Salvar</i>, ou tecla F): o painel do registro ocupa a janela toda, e o progresso, os botões de classificação e <i>Anterior</i> e <i>Próximo</i> continuam à vista. O mesmo botão, F ou Esc voltam ao tamanho normal.": "<b>Panel a pantalla completa</b> (botón junto a <i>Guardar</i>, o tecla F): el panel del registro ocupa toda la ventana, y el progreso, los botones de clasificación y <i>Anterior</i> y <i>Siguiente</i> siguen a la vista. El mismo botón, F o Esc vuelven al tamaño normal.",
-  "<b>Ordenar e filtrar</b> usa as evidências do CNEFE: pela sugestão da plataforma (MATCH, NON-MATCH, em dúvida), pelos registros em que um campo tem setor único para os dois, pela distância entre os endereços ou pela probabilidade. Dá para combinar critérios e mostrar só um grupo, por exemplo só os casos em dúvida ou só aqueles em que a sua classificação difere da sugestão.": "<b>Ordenar y filtrar</b> usa las evidencias del CNEFE: por la sugerencia de la plataforma (MATCH, NON-MATCH, en duda), por los registros en que un campo tiene un sector único para los dos, por la distancia entre las direcciones o por la probabilidad. Se pueden combinar criterios y mostrar solo un grupo, por ejemplo solo los casos dudosos o solo aquellos en que su clasificación difiere de la sugerencia.",
+  "<b>Ordenar e filtrar</b> usa as evidências do CNEFE: pela sugestão da plataforma (MATCH, NON-MATCH, em dúvida), pelos registros em que um campo tem setor único para os dois, pela distância entre os endereços ou pela probabilidade. Dá para combinar critérios e mostrar só um grupo, por exemplo só os casos em dúvida ou só aqueles em que a sua classificação difere da sugestão. Na ordem pela sugestão, cada grupo começa pelos pares mais bem localizados no CNEFE (conta o menos certo dos dois endereços).": "<b>Ordenar y filtrar</b> usa las evidencias del CNEFE: por la sugerencia de la plataforma (MATCH, NON-MATCH, en duda), por los registros en que un campo tiene un sector único para los dos, por la distancia entre las direcciones o por la probabilidad. Se pueden combinar criterios y mostrar solo un grupo, por ejemplo solo los casos dudosos o solo aquellos en que su clasificación difiere de la sugerencia. Al ordenar por la sugerencia, cada grupo empieza por los pares mejor localizados en el CNEFE (cuenta la menos segura de las dos direcciones).",
   "Um arquivo HTML que funciona sem internet em qualquer navegador moderno (Chrome, Edge, Firefox, Safari). Guarde-o numa pasta só dele: ao abrir, ele oferece baixar os dados do CNEFE para essa mesma pasta, uma única vez. Recomendado para dados sigilosos.": "Un archivo HTML que funciona sin internet en cualquier navegador moderno (Chrome, Edge, Firefox, Safari). Guárdelo en una carpeta propia: al abrirlo, ofrece descargar los datos del CNEFE en esa misma carpeta, una sola vez. Recomendado para datos confidenciales.",
 };
 
