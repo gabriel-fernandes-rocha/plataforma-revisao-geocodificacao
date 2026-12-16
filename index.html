@@ -6474,7 +6474,9 @@ function geoVeredito(M, a, b, res) {
   const unicoDe = campo => { const u = (res.unicos || []).find(x => x.campo === campo); return u ? u.censos.filter(c => c.chance >= 0.9 && res.censos[c.ano].p >= GEO_VEREDITO.match).map(c => c.ano) : []; };
   // código curto (4 últimos dígitos, como no mapa); completo quando os dois terminam igual
   const longo = ta && tb && ta[0] !== tb[0] && C.setores[ta[0]].slice(-4) === C.setores[tb[0]].slice(-4); const st = s => (longo ? C.setores[s] : C.setores[s].slice(-4));
-  const cada = ta && tb ? 'consulta no setor ' + st(ta[0]) + ' (' + fmtP0(ta[1]) + '), candidato no ' + st(tb[0]) + ' (' + fmtP0(tb[1]) + ')' : '';
+  // certeza de cada ponto: a mesma precisão mostrada no mapa (chance do modelo já descontada da confiabilidade da localização)
+  const cert = (l, t) => Math.round(geoPrecisaoSetor(C, l, t[0]) * 100) + '%';
+  const cada = ta && tb ? 'consulta no setor ' + st(ta[0]) + ' (' + cert(la, ta) + '), candidato no ' + st(tb[0]) + ' (' + cert(lb, tb) + ')' : '';
   const comN = la.nivel === 'numero' && lb.nivel === 'numero';
   if (v.ordem === 0) {
     let l = unicoDe('Logradouro'); if (l.length) return fim('Logradouro', 'Logradouro com apenas um setor censitário, o mesmo para consulta e candidato', mesmaRua ? nome(ra) : null, l);
@@ -6484,7 +6486,7 @@ function geoVeredito(M, a, b, res) {
     if (C.setores.length === 1) return fim('Município', 'O município tem um único setor censitário');
     if (R.pSetorCand !== undefined && R.pSetorCand > R.p + 0.02) return fim('Setor atribuído', 'A consulta tem ' + fmtP0(R.pSetorCand) + ' de chance de estar no setor atribuído ao candidato');
     if (mesmaRua && trecho >= 0.7 && ta && tb && R.p > ta[1] * tb[1] + 0.05) return fim('Logradouro', 'Mesma rua, e os dois endereços provavelmente no mesmo trecho dela', [nome(ra)].concat(refs));
-    if (ta && tb && ta[0] === tb[0]) return fim(comN ? 'Logradouro e número' : 'Setor mais provável', comN ? 'Logradouro e número da consulta e do candidato apontam para o mesmo setor' : 'O setor mais provável é o mesmo para os dois', ['setor ' + st(ta[0]) + ': consulta ' + fmtP0(ta[1]) + ', candidato ' + fmtP0(tb[1])].concat(refs));
+    if (ta && tb && ta[0] === tb[0]) return fim(comN ? 'Logradouro e número' : 'Setor mais provável', comN ? 'Logradouro e número da consulta e do candidato apontam para o mesmo setor' : 'O setor mais provável é o mesmo para os dois', ['setor ' + st(ta[0]) + ': consulta ' + cert(la, ta) + ', candidato ' + cert(lb, tb)].concat(refs));
     return fim('Logradouro', 'Os dois endereços têm os mesmos setores possíveis', refs);
   }
   if (!ta || !tb) return fim('Localização', ta ? 'O candidato não foi localizado no CNEFE' : 'A consulta não foi localizada no CNEFE');
@@ -7152,7 +7154,7 @@ function geoEvidencias(res, M, a, b) {
     const r = res.censos[ano]; const C = M.censos[ano];
     const ta = geoTopSetores(r.la.dist, 1)[0], tb = geoTopSetores(r.lb.dist, 1)[0];
     // cada lado: no setor X (90% ou mais), ou espalhado por N setores (o mais provável, com a sua chance)
-    const ladoRes = (q, l, t) => !t ? q + ' não localizada' : t[1] >= 0.9 ? q + ' no setor ' + C.setores[t[0]] : q + ' espalhad' + (q === 'consulta' ? 'a' : 'o') + ' por ' + geoPl(geoOpcoes(l.dist).length || l.dist.size, 'setor', 'setores') + ' (o mais provável, ' + C.setores[t[0]] + ', com ' + fmtP0(t[1]) + ')';
+    const ladoRes = (q, l, t) => !t ? q + ' não localizada' : t[1] >= 0.9 ? q + ' no setor ' + C.setores[t[0]] : q + ' espalhad' + (q === 'consulta' ? 'a' : 'o') + ' por ' + geoPl(geoOpcoes(l.dist).length || l.dist.size, 'setor', 'setores') + ' (o mais provável, ' + C.setores[t[0]] + ', com ' + fmtP0(t[1]) + ' do peso no cálculo)';
     const resultado = !Number.isFinite(r.p) ? 'Resultado: sem informação neste censo.'
       : ta && tb && ta[0] === tb[0] && ta[1] >= 0.9 && tb[1] >= 0.9 ? 'Resultado: os dois caem no setor ' + C.setores[ta[0]] + '; chance de mesmo setor de ' + fmtP0(r.p) + '.'
       : ta && tb && ta[0] === tb[0] ? 'Resultado: o setor mais provável é o mesmo para os dois, ' + C.setores[ta[0]] + ', mas com ' + fmtP0(ta[1]) + ' de chance para a consulta e ' + fmtP0(tb[1]) + ' para o candidato; chance de mesmo setor de ' + fmtP0(r.p) + '.'
